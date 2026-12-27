@@ -17,7 +17,7 @@ A clean, non-repainting Pine Script™ v6 indicator for TradingView that plots t
 1. Open [TradingView](https://www.tradingview.com/) and load any chart.
 2. Open the **Pine Editor** panel at the bottom of the screen.
 3. Click **Open** → **New blank indicator**.
-4. Copy the contents of [`23-55-ema-close-signals.pine`](./23-55-ema-close-signals.pine) and paste it into the editor, replacing any existing code.
+4. Copy the contents of [`23-55-ema-close-signals.pine`](./cxfx-23-55-ema-close-signals.pine) and paste it into the editor, replacing any existing code.
 5. Click **Save** and name it `23 & 55 EMA Close Signals`.
 6. Click **Add to chart**.
 
