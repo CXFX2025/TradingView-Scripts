@@ -1,8 +1,8 @@
-[# FVG & IPDA 20/40/60 Vaults
+# cxfx FVG & IPDA 20/40/60 Vaults
 
 A Pine Script™ v6 indicator for TradingView that combines **dynamic Fair Value Gap (FVG) tracking** with **overlap zones**, **IPDA 20/40/60-day liquidity vaults** (High, Low, and 50% Equilibrium), and a configurable **Daily Opening Price** line (`SAST` or `New York` reset).
 
-![cxfx27 FVG & IPDA 20/40/60 Vaults](./FVG_IPDA.PNG)
+![cxfx FVG & IPDA 20/40/60 Vaults](./FVG_IPDA.PNG)
 
 ## Features
 
@@ -22,8 +22,8 @@ A Pine Script™ v6 indicator for TradingView that combines **dynamic Fair Value
 1. Open [TradingView](https://www.tradingview.com/) and load any chart.
 2. Open the **Pine Editor** panel at the bottom of the screen.
 3. Click **Open** → **New blank indicator**.
-4. Copy the contents of [`cxfx27-fvg-ipda-vaults.pine`](./cxfx27-fvg-ipda-vaults.pine) and paste it into the editor, replacing any existing code.
-5. Click **Save** and name it `cxfx27 FVG & IPDA 20/40/60 Vaults`.
+4. Copy the contents of [`cxfx-fvg-ipda-vaults.pine`](./cxfx-fvg-ipda-vaults.pine) and paste it into the editor, replacing any existing code.
+5. Click **Save** and name it `cxfx FVG & IPDA 20/40/60 Vaults`.
 6. Click **Add to chart**.
 
 ## Configuration Options
@@ -51,9 +51,7 @@ A Pine Script™ v6 indicator for TradingView that combines **dynamic Fair Value
 
 - Built for **Pine Script™ v6** (`max_boxes_count = 500`, `max_lines_count = 500`, `max_labels_count = 500`).
 - IPDA daily vaults use `request.security(..., "D", ..., lookahead = barmerge.lookahead_on)` with `[1]` indexing to prevent intraday repainting.
-- If you upload a screenshot under a different filename, update the image line at the top of this README to match its exact name and capitalization.
 
 ## License
 
 Feel free to use, modify, and share with attribution.
-](https://github.com/CXFX2025/TradingView-Scripts/tree/main/fvg-ipda-vaults)
