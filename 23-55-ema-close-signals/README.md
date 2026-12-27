@@ -2,7 +2,7 @@
 
 A clean, non-repainting Pine Script™ v6 indicator for TradingView that plots the **23 EMA** and **55 EMA**, marks **confirmed closed-bar** crossovers with `BUY` / `SELL` signals, and optionally requires the candle to close beyond both moving averages for added confirmation.
 
-![23 & 55 EMA Close Signals](./23_55_EMA_Close_Signals.PNG)
+![23 & 55 EMA Close Signals](./23-55%20EMA%20Crossover.PNG)
 
 ## Features
 
