@@ -2,7 +2,7 @@
 
 A Pine Script™ v6 indicator for TradingView that tracks key daily and session liquidity levels—Previous Day High/Low (PDH/PDL) along with Asia, London, and New York session highs and lows—and flags liquidity sweeps in real time.
 
-cxfx-major-sweep-levels/Major_Sweep_Levels.PNG
+[cxfx-major-sweep-levels/Major_Sweep_Levels.PNG](https://github.com/CXFX2025/TradingView-Scripts/blob/main/cxfx-major-sweep-levels/Major_Sweep_Levels.PNG)
 
 ## Features
 
