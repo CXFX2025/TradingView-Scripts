@@ -2,7 +2,7 @@
 
 A Pine Script™ v6 indicator for TradingView that combines an auto- or manually anchored **Fibonacci / OTE (Optimal Trade Entry) box**, **daily liquidity levels** (PDH, PDL, DH, DL, and 50% equilibrium), and **Fair Value Gap (FVG)** detection with opposite-polarity overlap significance zones.
 
-![cxfx Fibonacci & Daily Levels](./Fibonacci_Daily_Levels.PNG)
+[![cxfx Fibonacci & Daily Levels](./Fibonacci_Daily_Levels.PNG)](https://github.com/CXFX2025/TradingView-Scripts/blob/main/cxfx-fibonacci-daily-levels/cxfx%20Fibonacci%20%26%20Daily%20Levels.PNG)
 
 ## Features
 
