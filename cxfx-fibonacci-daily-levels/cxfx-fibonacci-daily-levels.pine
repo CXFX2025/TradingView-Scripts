@@ -1,0 +1,422 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © shamleytitus
+
+//@version=6
+indicator("cxfx Fibonacci & Daily Levels", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+
+// ==========================================
+// 1. USER INPUTS & SESSION TIMEZONE (SAST / NY)
+// ==========================================
+grp_tz = "Session Timezone (SAST / NY)"
+tzModeInput = input.string("SAST", "Active Timezone", options = ["SAST", "NY"], group = grp_tz)
+activeTz = tzModeInput == "SAST" ? "Africa/Johannesburg" : "America/New_York"
+
+grp_fib = "Fibonacci & OTE Box"
+showFibSetup = input.bool(true, "Show Fib / OTE Box & Levels", group = grp_fib)
+fibMode = input.string("Auto Swing", "Fib Anchor Mode", options = ["Auto Swing", "Manual Anchors"], group = grp_fib)
+swingLookback = input.int(25, "Auto Swing Lookback Bars", minval = 2, maxval = 200, group = grp_fib)
+manualLowPrice = input.float(3570.54, "Manual Low (1.0)", step = 0.01, group = grp_fib)
+manualHighPrice = input.float(3778.13, "Manual High (0.0)", step = 0.01, group = grp_fib)
+manualSpanBars = input.int(40, "Manual Span Bars (Left from Current)", minval = 5, maxval = 300, group = grp_fib)
+showDiagLine = input.bool(true, "Show Dashed Diagonal Line", group = grp_fib)
+showRangeBox = input.bool(true, "Show Shaded Range Box", group = grp_fib)
+showOteFill = input.bool(true, "Show OTE Zone Fill (0.62 - 0.785)", group = grp_fib)
+
+grp_lvl = "Daily Levels (PDH, PDL, DH, 50%, DL)"
+showPDH = input.bool(true, "Show PDH", group = grp_lvl)
+showPDL = input.bool(true, "Show PDL", group = grp_lvl)
+showDH = input.bool(true, "Show DH", group = grp_lvl)
+showMidDL = input.bool(true, "Show 50% (DH & DL)", group = grp_lvl)
+showDL = input.bool(true, "Show DL", group = grp_lvl)
+dailyLineBars = input.int(45, "Daily Line Length (Bars Right-to-Left)", minval = 5, maxval = 300, group = grp_lvl)
+rightOffsetBars = input.int(2, "Right Edge Offset (Bars)", minval = 0, maxval = 50, group = grp_lvl)
+rightTextOffsetBars = input.int(2, "Label Right Offset From Line (Bars)", minval = 1, maxval = 30, group = grp_lvl)
+
+grp_fvg = "FVG & Overlap Significance"
+enableFVG = input.bool(true, "Enable FVG & Overlap Zones", group = grp_fvg)
+lookbackDays = input.int(14, "FVG Lookback Days", minval = 1, maxval = 365, group = grp_fvg)
+showFvgLabels = input.bool(true, "Show High & Bottom on Unmitigated FVGs", group = grp_fvg)
+bullFvgBorder = input.color(color.blue, "Bullish FVG Border", group = grp_fvg)
+bearFvgBorder = input.color(color.red, "Bearish FVG Border", group = grp_fvg)
+bullFvgFill = input.color(color.new(color.blue, 70), "Bullish FVG Fill", group = grp_fvg)
+bearFvgFill = input.color(color.new(color.red, 70), "Bearish FVG Fill", group = grp_fvg)
+sigBoxColor = input.color(color.yellow, "Overlap Significance Box Color", group = grp_fvg)
+sigBoxWidth = input.int(2, "Overlap Significance Box Width", minval = 1, maxval = 5, group = grp_fvg)
+sigPaddingTicks = input.int(20, "Overlap Padding (Ticks)", minval = 0, maxval = 5000, group = grp_fvg)
+
+grp_style = "Line & Label Styling"
+dailyLineColor = input.color(color.yellow, "Daily Line Color", group = grp_style)
+dailyLineWidth = input.int(2, "Daily Line Width (px)", minval = 1, maxval = 5, group = grp_style)
+dailyTextColor = input.color(color.black, "Daily Text Color", group = grp_style)
+
+// ==========================================
+// 2. DAILY SESSION CALCULATIONS IN SELECTED TZ
+// ==========================================
+dayKey = time("D", activeTz)
+isNewDay = ta.change(dayKey) != 0
+
+var float curDH = na
+var float curDL = na
+var float prevDH = na
+var float prevDL = na
+
+if isNewDay or na(curDH) or na(curDL)
+    if not na(curDH) and not na(curDL)
+        prevDH := curDH
+        prevDL := curDL
+    curDH := high
+    curDL := low
+else
+    curDH := math.max(curDH, high)
+    curDL := math.min(curDL, low)
+
+float dhMid50 = (not na(curDH) and not na(curDL)) ? (curDH + curDL) * 0.5 : na
+
+// ==========================================
+// 3. FIBONACCI / OTE SWING ANCHORS
+// ==========================================
+autoLowVal = ta.lowest(low, swingLookback)
+autoHighVal = ta.highest(high, swingLookback)
+autoLowOffset = ta.lowestbars(low, swingLookback)   // negative or 0 offset
+autoHighOffset = ta.highestbars(high, swingLookback) // negative or 0 offset
+
+int lowBarIdx = fibMode == "Auto Swing" ? bar_index + autoLowOffset : math.max(0, bar_index - manualSpanBars)
+int highBarIdx = fibMode == "Auto Swing" ? bar_index + autoHighOffset : bar_index
+float fibLow = fibMode == "Auto Swing" ? autoLowVal : manualLowPrice
+float fibHigh = fibMode == "Auto Swing" ? autoHighVal : manualHighPrice
+
+// Ensure chronological order for box/diagonal drawing and extend 2 candles right of Index Candle
+int startBar = math.min(lowBarIdx, highBarIdx)
+int endBar = math.max(lowBarIdx, highBarIdx)
+int fibRightBar = bar_index + 2
+float fibSpan = fibHigh - fibLow
+
+float lvl000 = fibHigh
+float lvl062 = fibHigh - fibSpan * 0.62
+float lvl0705 = fibHigh - fibSpan * 0.705
+float lvl0785 = fibHigh - fibSpan * 0.785
+float lvl100 = fibLow
+
+// ==========================================
+// 4. FVG & OVERLAP HISTORY BUFFER
+// ==========================================
+type FVGZoneItem
+    int     startTime
+    int     localIdx
+    float   top
+    float   bot
+    int     fvgType
+    bool    isMitigated
+
+int secPerBar   = math.max(60, timeframe.in_seconds(timeframe.period))
+int barsPerDay  = math.max(1, 86400 / secPerBar)
+int maxHistCap  = math.min(20000, math.max(5005, barsPerDay * lookbackDays + 50))
+int bufReqBars  = math.min(bar_index, math.min(5000, barsPerDay * lookbackDays + 10))
+int lookbackMs  = lookbackDays * 86400 * 1000
+int cutoffTs    = last_bar_time - lookbackMs
+
+float _bufT = float(time[bufReqBars])
+float _bufH = high[bufReqBars]
+float _bufL = low[bufReqBars]
+float _bufC = close[bufReqBars]
+var float _keepAlive = 0.0
+_keepAlive := _bufT * 0.0 + _bufH * 0.0 + _bufL * 0.0 + _bufC * 0.0
+
+var array<int>   histTime  = array.new<int>()
+var array<float> histHigh  = array.new<float>()
+var array<float> histLow   = array.new<float>()
+var array<float> histClose = array.new<float>()
+
+if barstate.isconfirmed
+    array.push(histTime, time)
+    array.push(histHigh, high)
+    array.push(histLow, low)
+    array.push(histClose, close)
+    while array.size(histTime) > maxHistCap
+        array.shift(histTime)
+        array.shift(histHigh)
+        array.shift(histLow)
+        array.shift(histClose)
+
+// ==========================================
+// 5. HELPER: RIGHT-TO-LEFT LINE + CENTERED LABEL RIGHT OF LINE
+// ==========================================
+f_drawRightToLeftLevel(bool enabled, float priceVal, string titleText, line prevLine, label prevLabel) =>
+    line outLine = prevLine
+    label outLabel = prevLabel
+    if not na(outLine)
+        line.delete(outLine)
+        outLine := na
+    if not na(outLabel)
+        label.delete(outLabel)
+        outLabel := na
+
+    if enabled and not na(priceVal) and barstate.islast
+        int xRight = bar_index + rightOffsetBars
+        int xLeft = math.max(0, xRight - dailyLineBars)
+        int xLabelRight = xRight + rightTextOffsetBars
+
+        // Plot from right edge of line to the left
+        outLine := line.new(x1 = xRight, y1 = priceVal, x2 = xLeft, y2 = priceVal, xloc = xloc.bar_index, extend = extend.none, color = dailyLineColor, style = line.style_solid, width = dailyLineWidth)
+
+        // Price level text in black, to the right of the line and vertically centered on the same price plane
+        string lblText = titleText + " (" + str.tostring(priceVal, format.mintick) + ")"
+        outLabel := label.new(x = xLabelRight, y = priceVal, text = lblText, xloc = xloc.bar_index, yloc = yloc.price, style = label.style_none, textcolor = dailyTextColor, size = size.normal, textalign = text.align_left)
+    [outLine, outLabel]
+
+// ==========================================
+// 6. DRAW FIBONACCI / OTE, FVG & OVERLAP STRUCTURE ON LAST BAR
+// ==========================================
+var box rangeBox = na
+var box oteBox = na
+var line diagLine = na
+var line l000 = na
+var line l062 = na
+var line l0705 = na
+var line l0785 = na
+var line l100 = na
+var label lb000 = na
+var label lb062 = na
+var label lb0705 = na
+var label lb0785 = na
+var label lb100 = na
+var box[] fvgBoxes = array.new_box()
+var label[] fvgLabels = array.new_label()
+
+if barstate.islast
+    box.delete(rangeBox)
+    box.delete(oteBox)
+    line.delete(diagLine)
+    line.delete(l000)
+    line.delete(l062)
+    line.delete(l0705)
+    line.delete(l0785)
+    line.delete(l100)
+    label.delete(lb000)
+    label.delete(lb062)
+    label.delete(lb0705)
+    label.delete(lb0785)
+    label.delete(lb100)
+
+    while array.size(fvgBoxes) > 0
+        box.delete(array.pop(fvgBoxes))
+    while array.size(fvgLabels) > 0
+        label.delete(array.pop(fvgLabels))
+
+    rangeBox := na
+    oteBox := na
+    diagLine := na
+    l000 := na
+    l062 := na
+    l0705 := na
+    l0785 := na
+    l100 := na
+    lb000 := na
+    lb062 := na
+    lb0705 := na
+    lb0785 := na
+    lb100 := na
+
+    if showFibSetup and fibSpan > 0 and endBar > startBar
+        if showRangeBox
+            rangeBox := box.new(left = startBar, top = fibHigh, right = fibRightBar, bottom = fibLow, bgcolor = color.new(color.gray, 84), border_color = color.new(color.gray, 65), border_width = 1)
+
+        if showOteFill
+            oteBox := box.new(left = startBar, top = lvl062, right = fibRightBar, bottom = lvl0785, bgcolor = color.new(color.red, 82), border_color = color.new(color.red, 60), border_width = 1)
+
+        if showDiagLine
+            bool bullSwing = lowBarIdx < highBarIdx
+            float yStart = bullSwing ? fibLow : fibHigh
+            float yEnd = bullSwing ? fibHigh : fibLow
+            diagLine := line.new(x1 = startBar, y1 = yStart, x2 = endBar, y2 = yEnd, color = color.new(color.black, 35), style = line.style_dashed, width = 1)
+
+        int labelX = fibRightBar + rightTextOffsetBars
+        l000 := line.new(startBar, lvl000, fibRightBar, lvl000, color = color.new(color.black, 50), width = 1)
+        l062 := line.new(startBar, lvl062, fibRightBar, lvl062, color = color.new(color.red, 35), width = 1)
+        l0705 := line.new(startBar, lvl0705, fibRightBar, lvl0705, color = color.new(color.red, 35), width = 1)
+        l0785 := line.new(startBar, lvl0785, fibRightBar, lvl0785, color = color.new(color.red, 35), width = 1)
+        l100 := line.new(startBar, lvl100, fibRightBar, lvl100, color = color.new(color.black, 50), width = 1)
+
+        lb000 := label.new(labelX, lvl000, "0 (" + str.tostring(lvl000, format.mintick) + ")", style = label.style_none, textcolor = color.black, size = size.normal, textalign = text.align_left)
+        lb062 := label.new(labelX, lvl062, "0.62 (" + str.tostring(lvl062, format.mintick) + ")", style = label.style_none, textcolor = color.red, size = size.normal, textalign = text.align_left)
+        lb0705 := label.new(labelX, lvl0705, "0.705 (" + str.tostring(lvl0705, format.mintick) + ")", style = label.style_none, textcolor = color.red, size = size.normal, textalign = text.align_left)
+        lb0785 := label.new(labelX, lvl0785, "0.785 (" + str.tostring(lvl0785, format.mintick) + ")", style = label.style_none, textcolor = color.red, size = size.normal, textalign = text.align_left)
+        lb100 := label.new(labelX, lvl100, "1 (" + str.tostring(lvl100, format.mintick) + ")", style = label.style_none, textcolor = color.black, size = size.normal, textalign = text.align_left)
+
+    // FVG Detector & Opposite-Polarity Overlap Significance Zones
+    int availBars = array.size(histTime)
+    int maxWindow = math.min(availBars, math.min(20000, barsPerDay * lookbackDays + 5))
+
+    if enableFVG and bar_index >= 10 and maxWindow >= 6
+        int winStart = availBars - maxWindow
+        array<int>   wTime  = array.new<int>()
+        array<float> wHigh  = array.new<float>()
+        array<float> wLow   = array.new<float>()
+        array<float> wClose = array.new<float>()
+
+        for pos = winStart to availBars - 1
+            array.push(wTime, array.get(histTime, pos))
+            array.push(wHigh, array.get(histHigh, pos))
+            array.push(wLow, array.get(histLow, pos))
+            array.push(wClose, array.get(histClose, pos))
+
+        int winCount = array.size(wTime)
+        array<FVGZoneItem> allFVGs = array.new<FVGZoneItem>()
+
+        for idx = 2 to winCount - 2
+            int tStart = array.get(wTime, idx - 2)
+            if tStart < cutoffTs
+                continue
+
+            float lCur   = array.get(wLow, idx)
+            float hCur   = array.get(wHigh, idx)
+            float hPrev2 = array.get(wHigh, idx - 2)
+            float lPrev2 = array.get(wLow, idx - 2)
+
+            bool isBullGap = lCur > hPrev2
+            bool isBearGap = hCur < lPrev2
+
+            if isBullGap or isBearGap
+                bool isBull         = isBullGap
+                float fullTop       = isBull ? lCur : lPrev2
+                float fullBot       = isBull ? hPrev2 : hCur
+                float remTop        = fullTop
+                float remBot        = fullBot
+                bool fullyMitigated = false
+
+                for s = idx to winCount - 1
+                    float cBar = array.get(wClose, s)
+                    float lBar = array.get(wLow, s)
+                    float hBar = array.get(wHigh, s)
+
+                    if isBull
+                        if cBar < fullBot
+                            fullyMitigated := true
+                            break
+                        if lBar < remTop
+                            remTop := math.max(lBar, fullBot)
+                        if remTop <= fullBot + syminfo.mintick
+                            fullyMitigated := true
+                            break
+                    else
+                        if cBar > fullTop
+                            fullyMitigated := true
+                            break
+                        if hBar > remBot
+                            remBot := math.min(hBar, fullTop)
+                        if remBot >= fullTop - syminfo.mintick
+                            fullyMitigated := true
+                            break
+
+                int tCurBar  = array.get(wTime, idx)
+                int tLastBar = array.get(wTime, winCount - 1)
+
+                FVGZoneItem item = FVGZoneItem.new(tStart, idx, fullTop, fullBot, isBull ? 0 : 1, fullyMitigated)
+                array.push(allFVGs, item)
+
+                int tRight    = fullyMitigated ? tCurBar : (tLastBar + secPerBar)
+                float drawTop = fullyMitigated ? fullTop : remTop
+                float drawBot = fullyMitigated ? fullBot : remBot
+
+                box bFill = box.new(left = tStart, top = drawTop, right = tRight, bottom = drawBot, xloc = xloc.bar_time, border_color = color.new(isBull ? bullFvgBorder : bearFvgBorder, 100), border_width = 0, bgcolor = isBull ? bullFvgFill : bearFvgFill)
+                box bBdr  = box.new(left = tStart, top = drawTop, right = tRight, bottom = drawBot, xloc = xloc.bar_time, border_color = isBull ? bullFvgBorder : bearFvgBorder, border_width = 1, bgcolor = color.new(color.black, 100))
+                array.push(fvgBoxes, bFill)
+                array.push(fvgBoxes, bBdr)
+
+                if showFvgLabels and not fullyMitigated
+                    float fvgSpan = math.max(drawTop - drawBot, syminfo.mintick * 2)
+                    float fvgPad  = math.max(syminfo.mintick * 2, math.min(fvgSpan * 0.025, syminfo.mintick * 6))
+                    string hiText = "H: " + str.tostring(drawTop, format.mintick)
+                    string loText = "L: " + str.tostring(drawBot, format.mintick)
+
+                    label lTop = label.new(x = tRight, y = drawTop + fvgPad, text = hiText, xloc = xloc.bar_time, yloc = yloc.price, color = color.new(color.black, 100), textcolor = color.white, style = label.style_label_lower_right, size = size.small)
+                    label lBot = label.new(x = tRight, y = drawBot - fvgPad, text = loText, xloc = xloc.bar_time, yloc = yloc.price, color = color.new(color.black, 100), textcolor = color.white, style = label.style_label_upper_right, size = size.small)
+                    array.push(fvgLabels, lTop)
+                    array.push(fvgLabels, lBot)
+
+        int fvgCount = array.size(allFVGs)
+        if fvgCount > 1
+            float padVal = sigPaddingTicks * syminfo.mintick
+            int tLastBar = array.get(wTime, winCount - 1)
+            int extRight = tLastBar + (5 * secPerBar)
+
+            for j = fvgCount - 1 to 0
+                FVGZoneItem curFvg = array.get(allFVGs, j)
+                if curFvg.isMitigated
+                    continue
+
+                for i = j - 1 to 0
+                    FVGZoneItem prevFvg = array.get(allFVGs, i)
+                    if prevFvg.fvgType == curFvg.fvgType
+                        continue
+                    if not prevFvg.isMitigated
+                        continue
+
+                    float interTop = math.min(prevFvg.top, curFvg.top)
+                    float interBot = math.max(prevFvg.bot, curFvg.bot)
+
+                    if interTop > (interBot + 2.0 * syminfo.mintick)
+                        int startChk    = math.min(prevFvg.localIdx, curFvg.localIdx)
+                        int endChk      = math.max(prevFvg.localIdx, curFvg.localIdx)
+                        bool zoneIsVoid = true
+
+                        float tolerance = (interTop - interBot) * 0.15
+                        if startChk + 1 <= endChk - 3
+                            for k = startChk + 1 to endChk - 3
+                                float hK = array.get(wHigh, k)
+                                float lK = array.get(wLow, k)
+                                if hK > (interBot + tolerance) and lK < (interTop - tolerance)
+                                    zoneIsVoid := false
+                                    break
+
+                        if zoneIsVoid and endChk <= winCount - 1
+                            for m = endChk to winCount - 1
+                                float lM = array.get(wLow, m)
+                                float hM = array.get(wHigh, m)
+                                if lM < (interTop - tolerance) and hM > (interBot + tolerance)
+                                    zoneIsVoid := false
+                                    break
+
+                        if not zoneIsVoid
+                            continue
+
+                        float plotTop = interTop + padVal
+                        float plotBot = interBot - padVal
+                        box bSig = box.new(left = prevFvg.startTime, top = plotTop, right = extRight, bottom = plotBot, xloc = xloc.bar_time, border_color = sigBoxColor, border_width = sigBoxWidth, bgcolor = color.new(color.black, 100))
+                        array.push(fvgBoxes, bSig)
+                        break
+
+// ==========================================
+// 7. DRAW DAILY LEVELS (PDH, PDL, DH, 50%, DL)
+// ==========================================
+var line lnPDH = na
+var label lblPDH = na
+var line lnPDL = na
+var label lblPDL = na
+var line lnDH = na
+var label lblDH = na
+var line lnMid = na
+var label lblMid = na
+var line lnDL = na
+var label lblDL = na
+
+[nPDH, lPDH] = f_drawRightToLeftLevel(showPDH, prevDH, "PDH", lnPDH, lblPDH)
+[nPDL, lPDL] = f_drawRightToLeftLevel(showPDL, prevDL, "PDL", lnPDL, lblPDL)
+[nDH, lDH]   = f_drawRightToLeftLevel(showDH, curDH, "DH", lnDH, lblDH)
+[nMid, lMid] = f_drawRightToLeftLevel(showMidDL, dhMid50, "50% DH-DL", lnMid, lblMid)
+[nDL, lDL]   = f_drawRightToLeftLevel(showDL, curDL, "DL", lnDL, lblDL)
+
+lnPDH := nPDH
+lblPDH := lPDH
+lnPDL := nPDL
+lblPDL := lPDL
+lnDH := nDH
+lblDH := lDH
+lnMid := nMid
+lblMid := lMid
+lnDL := nDL
+lblDL := lDL
+
+// - - - - - - - - - - - - - - - - - - - - 
+// End of the Shenanigans
+// - - - - - - - - - - - - - - - - - - - -
