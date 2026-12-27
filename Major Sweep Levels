@@ -1,0 +1,351 @@
+//@version=6
+
+
+indicator('cxfx Major Sweep Levels', overlay = true, format = format.price, max_lines_count = 500, max_labels_count = 500)
+
+// ════════════════════════════════════════════════════════════════════════════
+// 1. Visibility & Labels
+// ════════════════════════════════════════════════════════════════════════════
+grp_disp       = 'Key Levels - Visibility & Labels'
+showPD         = input.bool(true,  'Show PDH / PDL', group = grp_disp)
+showAsia       = input.bool(true,  'Show Asia High / Low', group = grp_disp)
+showLondon     = input.bool(true,  'Show London High / Low', group = grp_disp)
+showNY         = input.bool(true,  'Show New York High / Low', group = grp_disp)
+showSweepMarks = input.bool(true,  'Show Sweep Markers on Chart', group = grp_disp)
+lblPos         = input.string('Center', 'Level Label Position', options = ['Center', 'Right'], group = grp_disp)
+lvlLblSizeOpt  = input.string('Small',  'Level Label Size', options = ['Tiny', 'Small', 'Normal', 'Large'], group = grp_disp)
+showPrice      = input.bool(true,  'Show Price Above/Below Title', group = grp_disp)
+priceAbove     = input.bool(true,  'Place Price Above Title (false = Below)', group = grp_disp)
+showTrigTime   = input.bool(true,  'Show Triggered Time in Label', group = grp_disp)
+extendBars     = input.int(2,      'Extend Level Lines Right (bars)', minval = 0, maxval = 50, group = grp_disp)
+
+// ════════════════════════════════════════════════════════════════════════════
+// 2. Session Times & Timezone (SAST / NY / UTC)
+// ════════════════════════════════════════════════════════════════════════════
+grp_sess     = 'Key Levels - Session Times'
+tzPreset     = input.string('SAST (UTC+2)', 'Session Timezone Preset', options = ['SAST (UTC+2)', 'America/New_York', 'UTC', 'Custom'], group = grp_sess)
+customSessTz = input.string('Africa/Johannesburg', 'Custom Timezone (if Custom)', group = grp_sess, tooltip = "Example: 'Africa/Johannesburg', 'America/New_York', or 'UTC'")
+asiaSess     = input.session('0000-0800', 'Asia Session', group = grp_sess)
+londonSess   = input.session('0800-1600', 'London Session', group = grp_sess)
+nySess       = input.session('1300-2100', 'New York Session', group = grp_sess)
+
+// ════════════════════════════════════════════════════════════════════════════
+// 3. Colors & Line Widths
+// ════════════════════════════════════════════════════════════════════════════
+grp_col      = 'Key Levels - Colors'
+pdColor      = input.color(color.rgb(13, 43, 107),  'PDH / PDL (Dark Navy Blue)', group = grp_col)
+asiaColor    = input.color(color.rgb(94, 42, 132),  'Asia (Deep Purple)', group = grp_col)
+londonColor  = input.color(color.rgb(27, 94, 153),  'London (Royal Blue)', group = grp_col)
+nyColor      = input.color(color.rgb(57, 30, 128),  'New York (Dark Indigo)', group = grp_col)
+sweepBearCol = input.color(color.rgb(112, 26, 117), 'Bearish Sweep Marker', group = grp_col)
+sweepBullCol = input.color(color.rgb(15, 76, 129),  'Bullish Sweep Marker', group = grp_col)
+lblTextCol   = input.color(color.white,             'Level Label Text Color', group = grp_col)
+pdWidth      = input.int(2, 'PDH / PDL Line Width', minval = 1, maxval = 4, group = grp_col)
+sessWidth    = input.int(2, 'Session Line Width', minval = 1, maxval = 4, group = grp_col)
+
+// ════════════════════════════════════════════════════════════════════════════
+// 4. Alerts Settings
+// ════════════════════════════════════════════════════════════════════════════
+grp_alert      = 'Alerts'
+alertTz        = input.string('', 'Alert Timezone (blank = chart TZ)', group = grp_alert)
+useSweepAlerts = input.bool(true, 'Enable Sweep Dynamic alert()', group = grp_alert)
+sweepOnClose   = input.bool(true, 'Require Close Back Inside Level (True Sweep)', group = grp_alert, tooltip = 'If unchecked, triggers immediately on a wick break.')
+
+// ════════════════════════════════════════════════════════════════════════════
+// Helpers
+// ════════════════════════════════════════════════════════════════════════════
+string sessTz = switch tzPreset
+    'SAST (UTC+2)'     => 'Africa/Johannesburg'
+    'America/New_York' => 'America/New_York'
+    'UTC'              => 'UTC'
+    =>                    customSessTz
+
+string activeTz = alertTz != '' ? alertTz : syminfo.timezone
+
+lvlLblSize = switch lvlLblSizeOpt
+    'Tiny'   => size.tiny
+    'Small'  => size.small
+    'Normal' => size.normal
+    =>          size.large
+
+fmtTime(int ts) =>
+    na(ts) ? '' : str.format_time(ts, 'HH:mm', sessTz)
+
+fmtLabel(string name, float price, int trigTs) =>
+    string priceStr = str.tostring(price, format.mintick)
+    string timeStr  = showTrigTime and not na(trigTs) ? fmtTime(trigTs) : ''
+    string line1    = showPrice and priceAbove ? priceStr : name
+    string line2    = showPrice and priceAbove ? name : (showPrice ? priceStr : '')
+    string out      = line1
+    if showPrice and not priceAbove
+        out := out + '\n' + line2
+    else if showPrice and priceAbove
+        out := out + '\n' + line2
+    if timeStr != ''
+        out := out + '\n' + timeStr
+    out
+
+getLabelX(int x1, int x2) =>
+    lblPos == 'Center' ? int(math.round((x1 + x2) / 2)) : x2
+
+isHighSwept(float lvl) =>
+    not na(lvl) and (sweepOnClose ? (high > lvl and close < lvl) : (high > lvl))
+
+isLowSwept(float lvl) =>
+    not na(lvl) and (sweepOnClose ? (low < lvl and close > lvl) : (low < lvl))
+
+// ════════════════════════════════════════════════════════════════════════════
+// Key Levels (PDH/PDL, Asia, London, New York)
+// ════════════════════════════════════════════════════════════════════════════
+[pdh, pdl] = request.security(syminfo.tickerid, 'D', [high[1], low[1]], lookahead = barmerge.lookahead_on)
+bool newDay = ta.change(time('D')) != 0
+
+var int   pdStartX   = na
+var int   pdTrigTime = na
+var line  pdhLine    = na
+var line  pdlLine    = na
+var label pdhLbl     = na
+var label pdlLbl     = na
+var bool  pdhSwept   = false
+var bool  pdlSwept   = false
+
+if newDay
+    pdhSwept   := false
+    pdlSwept   := false
+    pdTrigTime := time
+
+if showPD and not na(pdh) and not na(pdl)
+    if newDay or na(pdhLine)
+        pdStartX   := bar_index
+        pdTrigTime := na(pdTrigTime) ? time : pdTrigTime
+        pdhLine    := line.new(bar_index, pdh, bar_index + extendBars, pdh, color = pdColor, width = pdWidth, style = line.style_solid)
+        pdlLine    := line.new(bar_index, pdl, bar_index + extendBars, pdl, color = pdColor, width = pdWidth, style = line.style_solid)
+        pdhLbl     := label.new(bar_index, pdh, fmtLabel('PDH', pdh, pdTrigTime), color = pdColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+        pdlLbl     := label.new(bar_index, pdl, fmtLabel('PDL', pdl, pdTrigTime), color = pdColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+    else
+        int x2 = bar_index + extendBars
+        line.set_xy1(pdhLine, pdStartX, pdh)
+        line.set_xy2(pdhLine, x2, pdh)
+        line.set_xy1(pdlLine, pdStartX, pdl)
+        line.set_xy2(pdlLine, x2, pdl)
+        int lx = getLabelX(pdStartX, x2)
+        label.set_xy(pdhLbl, lx, pdh)
+        label.set_text(pdhLbl, fmtLabel('PDH', pdh, pdTrigTime))
+        label.set_xy(pdlLbl, lx, pdl)
+        label.set_text(pdlLbl, fmtLabel('PDL', pdl, pdTrigTime))
+
+// Asia
+bool inAsia    = timeframe.isintraday and not na(time(timeframe.period, asiaSess, sessTz))
+bool asiaStart = inAsia and not inAsia[1]
+
+var float asiaHi        = na
+var float asiaLo        = na
+var int   asiaHiTime    = na
+var int   asiaLoTime    = na
+var int   asiaStartX    = na
+var line  asiaHiLine    = na
+var line  asiaLoLine    = na
+var label asiaHiLbl     = na
+var label asiaLoLbl     = na
+var bool  asiaHiSwept   = false
+var bool  asiaLoSwept   = false
+
+if asiaStart
+    asiaHi      := high
+    asiaLo      := low
+    asiaHiTime  := time
+    asiaLoTime  := time
+    asiaStartX  := bar_index
+    asiaHiSwept := false
+    asiaLoSwept := false
+    if showAsia
+        asiaHiLine := line.new(bar_index, asiaHi, bar_index + extendBars, asiaHi, color = asiaColor, width = sessWidth, style = line.style_dashed)
+        asiaLoLine := line.new(bar_index, asiaLo, bar_index + extendBars, asiaLo, color = asiaColor, width = sessWidth, style = line.style_dashed)
+        asiaHiLbl  := label.new(bar_index, asiaHi, fmtLabel('AS HI', asiaHi, asiaHiTime), color = asiaColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+        asiaLoLbl  := label.new(bar_index, asiaLo, fmtLabel('AS LO', asiaLo, asiaLoTime), color = asiaColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+else if timeframe.isintraday and not na(asiaHi)
+    if inAsia
+        if high > asiaHi
+            asiaHi     := high
+            asiaHiTime := time
+        if low < asiaLo
+            asiaLo     := low
+            asiaLoTime := time
+    if showAsia and not na(asiaHiLine)
+        int x2 = bar_index + extendBars
+        line.set_xy1(asiaHiLine, asiaStartX, asiaHi)
+        line.set_xy2(asiaHiLine, x2, asiaHi)
+        line.set_xy1(asiaLoLine, asiaStartX, asiaLo)
+        line.set_xy2(asiaLoLine, x2, asiaLo)
+        int lx = getLabelX(asiaStartX, x2)
+        label.set_xy(asiaHiLbl, lx, asiaHi)
+        label.set_text(asiaHiLbl, fmtLabel('AS HI', asiaHi, asiaHiTime))
+        label.set_xy(asiaLoLbl, lx, asiaLo)
+        label.set_text(asiaLoLbl, fmtLabel('AS LO', asiaLo, asiaLoTime))
+
+// London
+bool inLondon    = timeframe.isintraday and not na(time(timeframe.period, londonSess, sessTz))
+bool londonStart = inLondon and not inLondon[1]
+
+var float londonHi      = na
+var float londonLo      = na
+var int   londonHiTime  = na
+var int   londonLoTime  = na
+var int   londonStartX  = na
+var line  londonHiLine  = na
+var line  londonLoLine  = na
+var label londonHiLbl   = na
+var label londonLoLbl   = na
+var bool  londonHiSwept = false
+var bool  londonLoSwept = false
+
+if londonStart
+    londonHi      := high
+    londonLo      := low
+    londonHiTime  := time
+    londonLoTime  := time
+    londonStartX  := bar_index
+    londonHiSwept := false
+    londonLoSwept := false
+    if showLondon
+        londonHiLine := line.new(bar_index, londonHi, bar_index + extendBars, londonHi, color = londonColor, width = sessWidth, style = line.style_dotted)
+        londonLoLine := line.new(bar_index, londonLo, bar_index + extendBars, londonLo, color = londonColor, width = sessWidth, style = line.style_dotted)
+        londonHiLbl  := label.new(bar_index, londonHi, fmtLabel('LO HI', londonHi, londonHiTime), color = londonColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+        londonLoLbl  := label.new(bar_index, londonLo, fmtLabel('LO LO', londonLo, londonLoTime), color = londonColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+else if timeframe.isintraday and not na(londonHi)
+    if inLondon
+        if high > londonHi
+            londonHi     := high
+            londonHiTime := time
+        if low < londonLo
+            londonLo     := low
+            londonLoTime := time
+    if showLondon and not na(londonHiLine)
+        int x2 = bar_index + extendBars
+        line.set_xy1(londonHiLine, londonStartX, londonHi)
+        line.set_xy2(londonHiLine, x2, londonHi)
+        line.set_xy1(londonLoLine, londonStartX, londonLo)
+        line.set_xy2(londonLoLine, x2, londonLo)
+        int lx = getLabelX(londonStartX, x2)
+        label.set_xy(londonHiLbl, lx, londonHi)
+        label.set_text(londonHiLbl, fmtLabel('LO HI', londonHi, londonHiTime))
+        label.set_xy(londonLoLbl, lx, londonLo)
+        label.set_text(londonLoLbl, fmtLabel('LO LO', londonLo, londonLoTime))
+
+// New York
+bool inNY    = timeframe.isintraday and not na(time(timeframe.period, nySess, sessTz))
+bool nyStart = inNY and not inNY[1]
+
+var float nyHi        = na
+var float nyLo        = na
+var int   nyHiTime    = na
+var int   nyLoTime    = na
+var int   nyStartX    = na
+var line  nyHiLine    = na
+var line  nyLoLine    = na
+var label nyHiLbl     = na
+var label nyLoLbl     = na
+var bool  nyHiSwept   = false
+var bool  nyLoSwept   = false
+
+if nyStart
+    nyHi      := high
+    nyLo      := low
+    nyHiTime  := time
+    nyLoTime  := time
+    nyStartX  := bar_index
+    nyHiSwept := false
+    nyLoSwept := false
+    if showNY
+        nyHiLine := line.new(bar_index, nyHi, bar_index + extendBars, nyHi, color = nyColor, width = 1, style = line.style_solid)
+        nyLoLine := line.new(bar_index, nyLo, bar_index + extendBars, nyLo, color = nyColor, width = 1, style = line.style_solid)
+        nyHiLbl  := label.new(bar_index, nyHi, fmtLabel('NY HI', nyHi, nyHiTime), color = nyColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+        nyLoLbl  := label.new(bar_index, nyLo, fmtLabel('NY LO', nyLo, nyLoTime), color = nyColor, textcolor = lblTextCol, style = label.style_label_center, size = lvlLblSize)
+else if timeframe.isintraday and not na(nyHi)
+    if inNY
+        if high > nyHi
+            nyHi     := high
+            nyHiTime := time
+        if low < nyLo
+            nyLo     := low
+            nyLoTime := time
+    if showNY and not na(nyHiLine)
+        int x2 = bar_index + extendBars
+        line.set_xy1(nyHiLine, nyStartX, nyHi)
+        line.set_xy2(nyHiLine, x2, nyHi)
+        line.set_xy1(nyLoLine, nyStartX, nyLo)
+        line.set_xy2(nyLoLine, x2, nyLo)
+        int lx = getLabelX(nyStartX, x2)
+        label.set_xy(nyHiLbl, lx, nyHi)
+        label.set_text(nyHiLbl, fmtLabel('NY HI', nyHi, nyHiTime))
+        label.set_xy(nyLoLbl, lx, nyLo)
+        label.set_text(nyLoLbl, fmtLabel('NY LO', nyLo, nyLoTime))
+
+// ════════════════════════════════════════════════════════════════════════════
+// Sweep Detection & Markers
+// ════════════════════════════════════════════════════════════════════════════
+bool trigPDH   = timeframe.isintraday and not pdhSwept and isHighSwept(pdh)
+bool trigPDL   = timeframe.isintraday and not pdlSwept and isLowSwept(pdl)
+bool trigAsiaH = timeframe.isintraday and not inAsia and not asiaHiSwept and isHighSwept(asiaHi)
+bool trigAsiaL = timeframe.isintraday and not inAsia and not asiaLoSwept and isLowSwept(asiaLo)
+bool trigLonH  = timeframe.isintraday and not inLondon and not londonHiSwept and isHighSwept(londonHi)
+bool trigLonL  = timeframe.isintraday and not inLondon and not londonLoSwept and isLowSwept(londonLo)
+bool trigNYH   = timeframe.isintraday and not inNY and not nyHiSwept and isHighSwept(nyHi)
+bool trigNYL   = timeframe.isintraday and not inNY and not nyLoSwept and isLowSwept(nyLo)
+
+if barstate.isconfirmed or not sweepOnClose
+    if trigPDH
+        pdhSwept := true
+    if trigPDL
+        pdlSwept := true
+    if trigAsiaH
+        asiaHiSwept := true
+    if trigAsiaL
+        asiaLoSwept := true
+    if trigLonH
+        londonHiSwept := true
+    if trigLonL
+        londonLoSwept := true
+    if trigNYH
+        nyHiSwept := true
+    if trigNYL
+        nyLoSwept := true
+
+bool anyBearSweep = trigPDH or trigAsiaH or trigLonH or trigNYH
+bool anyBullSweep = trigPDL or trigAsiaL or trigLonL or trigNYL
+
+plotshape(showSweepMarks and anyBearSweep, title = 'Bearish Sweep', style = shape.triangledown, location = location.abovebar, color = sweepBearCol, size = size.normal, text = 'SWP', textcolor = sweepBearCol)
+plotshape(showSweepMarks and anyBullSweep, title = 'Bullish Sweep', style = shape.triangleup,   location = location.belowbar, color = sweepBullCol, size = size.normal, text = 'SWP', textcolor = sweepBullCol)
+
+// ════════════════════════════════════════════════════════════════════════════
+// Alerts
+// ════════════════════════════════════════════════════════════════════════════
+alertcondition(trigPDH,      title = 'PDH Swept (Bearish)',         message = '{{ticker}} {{interval}}: Previous Day High swept!')
+alertcondition(trigPDL,      title = 'PDL Swept (Bullish)',         message = '{{ticker}} {{interval}}: Previous Day Low swept!')
+alertcondition(trigAsiaH,    title = 'Asia High Swept (Bearish)',   message = '{{ticker}} {{interval}}: Asia High swept!')
+alertcondition(trigAsiaL,    title = 'Asia Low Swept (Bullish)',    message = '{{ticker}} {{interval}}: Asia Low swept!')
+alertcondition(trigLonH,     title = 'London High Swept (Bearish)', message = '{{ticker}} {{interval}}: London High swept!')
+alertcondition(trigLonL,     title = 'London Low Swept (Bullish)',  message = '{{ticker}} {{interval}}: London Low swept!')
+alertcondition(trigNYH,      title = 'NY High Swept (Bearish)',     message = '{{ticker}} {{interval}}: New York High swept!')
+alertcondition(trigNYL,      title = 'NY Low Swept (Bullish)',      message = '{{ticker}} {{interval}}: New York Low swept!')
+alertcondition(anyBearSweep, title = 'Any High Swept (Bearish)',    message = '{{ticker}} {{interval}}: A key High liquidity level was swept!')
+alertcondition(anyBullSweep, title = 'Any Low Swept (Bullish)',     message = '{{ticker}} {{interval}}: A key Low liquidity level was swept!')
+
+if useSweepAlerts and (not sweepOnClose or barstate.isconfirmed)
+    string swpDt = str.format_time(time, 'yyyy-MM-dd HH:mm:ss', activeTz)
+    if trigPDH
+        alert(syminfo.ticker + ' (' + timeframe.period + '): PDH Swept @ ' + str.tostring(pdh, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
+    if trigPDL
+        alert(syminfo.ticker + ' (' + timeframe.period + '): PDL Swept @ ' + str.tostring(pdl, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
+    if trigAsiaH
+        alert(syminfo.ticker + ' (' + timeframe.period + '): Asia High Swept @ ' + str.tostring(asiaHi, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
+    if trigAsiaL
+        alert(syminfo.ticker + ' (' + timeframe.period + '): Asia Low Swept @ ' + str.tostring(asiaLo, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
+    if trigLonH
+        alert(syminfo.ticker + ' (' + timeframe.period + '): London High Swept @ ' + str.tostring(londonHi, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
+    if trigLonL
+        alert(syminfo.ticker + ' (' + timeframe.period + '): London Low Swept @ ' + str.tostring(londonLo, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
+    if trigNYH
+        alert(syminfo.ticker + ' (' + timeframe.period + '): NY High Swept @ ' + str.tostring(nyHi, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
+    if trigNYL
+        alert(syminfo.ticker + ' (' + timeframe.period + '): NY Low Swept @ ' + str.tostring(nyLo, format.mintick) + ' | ' + swpDt, alert.freq_once_per_bar)
