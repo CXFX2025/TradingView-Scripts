@@ -20,7 +20,7 @@ A Pine Script™ v6 indicator for TradingView that automatically detects, extend
 1. Open [TradingView](https://www.tradingview.com/) and load any chart.
 2. Open the **Pine Editor** panel at the bottom of the screen.
 3. Click **Open** → **New blank indicator**.
-4. Copy the contents of [`cxfx-volume-imbalances.pine`](./cxfx-volume-imbalances.pine) and paste it into the editor, replacing any existing code.
+4. Copy the contents of [`cxfx-volume-imbalances.pine`](https://github.com/knysnafx/TradingView-Scripts/blob/main/cxfx-volume-imbalances/cxfx-volume-imbalances.pine) and paste it into the editor, replacing any existing code.
 5. Click **Save** and name it `cxfx Volume Imbalances`.
 6. Click **Add to chart**.
 
