@@ -1,0 +1,178 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © shamleytitus
+
+//@version=6
+indicator("RCDS v4", shorttitle="RCDS v4", overlay=true, max_lines_count=500, max_labels_count=500, max_boxes_count=100)
+
+// ============================================================
+// 1. RCDS INPUTS
+// ============================================================
+grp_rcds = "RCDS Settings"
+trigger_mode  = input.string("Pro", "Trigger Mode", options=["Pro", "New", "Beginner", "Manual"], group=grp_rcds)
+manual_thresh = input.float(3.5, "Manual Threshold (+/-)", minval=0.1, step=0.5, tooltip="Used when Trigger Mode is set to Manual. Applies symmetrically as +value (BUY) and -value (SELL).", group=grp_rcds)
+len_rsi       = input.int(14, "RSI Length", minval=1, group=grp_rcds)
+len_ma        = input.int(5, "SMA Length (of RSI)", minval=1, group=grp_rcds)
+len_bb        = input.int(20, "BB Length (of RSI)", minval=1, group=grp_rcds)
+mult_bb       = input.float(2.0, "BB StdDev Multiplier", minval=0.1, step=0.1, group=grp_rcds)
+
+grp_alert = "Alert Settings (Closed Bar Only)"
+enable_dynamic_alerts = input.bool(true, "Enable Dynamic Alerts (with Level Info)", group=grp_alert)
+
+grp_ui = "Display & Dashboard"
+show_dashboard   = input.bool(true, "Show Multi-Timeframe Dashboard", group=grp_ui)
+text_size_choice = input.string("Small", "Dashboard Text Size", options=["Tiny", "Small", "Normal"], group=grp_ui)
+
+// Resolve active Buy/Sell trigger threshold & automatic TF scope per level
+float trig_val = switch trigger_mode
+    "Pro"      => 3.5
+    "New"      => 5.5
+    "Beginner" => 8.5
+    "Manual"   => manual_thresh
+    => 3.5
+
+float buy_trig  = trig_val
+float sell_trig = -trig_val
+
+string active_tf_scope = switch trigger_mode
+    "Pro"      => "2 TFs (5m, 15m)"
+    "New"      => "3 TFs (5m, 15m, 30m)"
+    "Beginner" => "4 TFs (1m, 5m, 15m, 30m)"
+    "Manual"   => "2 TFs (5m, 15m)"
+    => "2 TFs (5m, 15m)"
+
+string level_label = trigger_mode + " (±" + str.tostring(trig_val, "#.##") + ")"
+
+size_chosen = switch text_size_choice
+    "Tiny"   => size.tiny
+    "Small"  => size.small
+    "Normal" => size.normal
+    => size.normal
+
+// ============================================================
+// 2. CORE RCDS CALCULATION & MTF CONFLUENCE
+// ============================================================
+calc_rcds_from_series(float r_src, float m_src, float basis_src, float dev_src, float mult_src) =>
+    float upper_b  = basis_src + dev_src * mult_src
+    float lower_b  = basis_src - dev_src * mult_src
+    float base_s   = (r_src - 50.0) + (r_src - m_src) * 2.0
+    float band_adj = r_src < lower_b ? 10.0 : r_src > upper_b ? -10.0 : 0.0
+    base_s + band_adj
+
+calc_rcds_local(int rsi_len, int ma_len, int bb_len, float bb_mult) =>
+    float r_local     = ta.rsi(close, rsi_len)
+    float m_local     = ta.sma(r_local, ma_len)
+    float basis_local = ta.sma(r_local, bb_len)
+    float dev_local   = ta.stdev(r_local, bb_len)
+    float cur_val     = calc_rcds_from_series(r_local, m_local, basis_local, dev_local, bb_mult)
+    [cur_val, cur_val[1]]
+
+get_rcds_tf(string tf) =>
+    request.security(syminfo.tickerid, tf, calc_rcds_local(len_rsi, len_ma, len_bb, mult_bb), lookahead=barmerge.lookahead_off)
+
+// Current chart RCDS series
+[rcds, rcds_prev] = calc_rcds_local(len_rsi, len_ma, len_bb, mult_bb)
+
+// Fetch RCDS (current & previous bar) once per timeframe (7 unique request.security calls total)
+[rcds_1m,  prev_1m]  = get_rcds_tf("1")
+[rcds_5m,  prev_5m]  = get_rcds_tf("5")
+[rcds_15m, prev_15m] = get_rcds_tf("15")
+[rcds_30m, prev_30m] = get_rcds_tf("30")
+[rcds_60m, prev_60m] = get_rcds_tf("60")
+[rcds_240m, prev_240m] = get_rcds_tf("240")
+[rcds_1d,  prev_1d]  = get_rcds_tf("D")
+
+bool use_1m  = active_tf_scope == "4 TFs (1m, 5m, 15m, 30m)"
+bool use_5m  = true
+bool use_15m = true
+bool use_30m = active_tf_scope == "3 TFs (5m, 15m, 30m)" or active_tf_scope == "4 TFs (1m, 5m, 15m, 30m)"
+
+bool bull_1m  = not use_1m  or (rcds_1m  > buy_trig)
+bool bull_5m  = not use_5m  or (rcds_5m  > buy_trig)
+bool bull_15m = not use_15m or (rcds_15m > buy_trig)
+bool bull_30m = not use_30m or (rcds_30m > buy_trig)
+
+bool bear_1m  = not use_1m  or (rcds_1m  < sell_trig)
+bool bear_5m  = not use_5m  or (rcds_5m  < sell_trig)
+bool bear_15m = not use_15m or (rcds_15m < sell_trig)
+bool bear_30m = not use_30m or (rcds_30m < sell_trig)
+
+bool all_bull_now = bull_1m and bull_5m and bull_15m and bull_30m
+bool all_bear_now = bear_1m and bear_5m and bear_15m and bear_30m
+
+// Fresh alignment transition on confirmed bar close only
+bool fresh_buy_alert  = barstate.isconfirmed and all_bull_now and not all_bull_now[1]
+bool fresh_sell_alert = barstate.isconfirmed and all_bear_now and not all_bear_now[1]
+
+// ============================================================
+// 3. SIGNALS, LABELS & ALERTS
+// ============================================================
+atr_val = ta.atr(14)
+offset  = atr_val * 0.2
+
+string time_str  = str.format_time(time, "yyyy-MM-dd HH:mm", syminfo.timezone)
+string price_str = str.tostring(close, format.mintick)
+
+if fresh_buy_alert
+    string buy_text = "BUY [" + trigger_mode + "]\n" + time_str + "\nPrice: " + price_str
+    label.new(bar_index, low - offset, buy_text, color=color.blue, textcolor=color.white, style=label.style_label_up, size=size.small)
+
+if fresh_sell_alert
+    string sell_text = "SELL [" + trigger_mode + "]\n" + time_str + "\nPrice: " + price_str
+    label.new(bar_index, high + offset, sell_text, color=color.red, textcolor=color.white, style=label.style_label_down, size=size.small)
+
+// Dynamic alerts including Threshold Level and TF Scope
+if enable_dynamic_alerts and fresh_buy_alert
+    string buy_msg = "RCDS BUY SIGNAL | " + syminfo.ticker + " (" + timeframe.period + ")\n" +
+                     "Level: " + level_label + "\n" +
+                     "Aligned TFs: " + active_tf_scope + " (All Bull > +" + str.tostring(buy_trig, "#.##") + ")\n" +
+                     "Price: " + price_str + " | Time: " + time_str
+    alert(buy_msg, alert.freq_once_per_bar_close)
+
+if enable_dynamic_alerts and fresh_sell_alert
+    string sell_msg = "RCDS SELL SIGNAL | " + syminfo.ticker + " (" + timeframe.period + ")\n" +
+                      "Level: " + level_label + "\n" +
+                      "Aligned TFs: " + active_tf_scope + " (All Bear < " + str.tostring(sell_trig, "#.##") + ")\n" +
+                      "Price: " + price_str + " | Time: " + time_str
+    alert(sell_msg, alert.freq_once_per_bar_close)
+
+// Standard alertcondition hooks for TradingView alert creation UI
+alertcondition(fresh_buy_alert,  title="RCDS MTF Buy (Closed Bar)",  message="RCDS MTF BUY signal triggered on closed bar.")
+alertcondition(fresh_sell_alert, title="RCDS MTF Sell (Closed Bar)", message="RCDS MTF SELL signal triggered on closed bar.")
+
+// ============================================================
+// 4. RCDS – MULTI-TIMEFRAME DASHBOARD (Optimized)
+// ============================================================
+if show_dashboard and barstate.islast
+    tf_labels  = array.from("1m", "5m", "15m", "30m", "1h", "4h", "1D")
+    tf_vals    = array.from(rcds_1m, rcds_5m, rcds_15m, rcds_30m, rcds_60m, rcds_240m, rcds_1d)
+    tf_prevs   = array.from(prev_1m, prev_5m, prev_15m, prev_30m, prev_60m, prev_240m, prev_1d)
+
+    var table rcds_table = table.new(position.bottom_right, 4, array.size(tf_labels) + 2, border_width=1, border_color=color.gray, frame_color=color.gray, frame_width=1)
+
+    table.cell(rcds_table, 0, 0, "TF", text_color=color.rgb(0, 0, 0), bgcolor=color.new(#a200ff, 30), text_size=size_chosen, text_halign=text.align_center)
+    table.cell(rcds_table, 1, 0, "RCDS", text_color=color.rgb(0, 0, 0), bgcolor=color.new(#a200ff, 30), text_size=size_chosen, text_halign=text.align_center)
+    table.cell(rcds_table, 2, 0, "Dir", text_color=color.rgb(0, 0, 0), bgcolor=color.new(#a200ff, 30), text_size=size_chosen, text_halign=text.align_center)
+    table.cell(rcds_table, 3, 0, "Status", text_color=color.rgb(0, 0, 0), bgcolor=color.new(#a200ff, 30), text_size=size_chosen, text_halign=text.align_center)
+
+    for i = 0 to array.size(tf_labels) - 1
+        val      = array.get(tf_vals, i)
+        prev_val = array.get(tf_prevs, i)
+
+        consec_up   = val > prev_val
+        consec_down = val < prev_val
+        arrow_text  = consec_down ? "▼" : consec_up ? "▲" : ""
+
+        row_bg   = val > buy_trig ? color.rgb(17, 0, 255) : val < sell_trig ? color.rgb(200, 0, 0) : color.gray
+        text_col = (row_bg == color.gray) ? color.black : color.white
+
+        table.cell(rcds_table, 0, i + 1, array.get(tf_labels, i), text_color=text_col, bgcolor=row_bg, text_size=size_chosen, text_halign=text.align_center)
+        table.cell(rcds_table, 1, i + 1, str.tostring(val, "#.##"), text_color=text_col, bgcolor=row_bg, text_size=size_chosen, text_halign=text.align_center)
+        table.cell(rcds_table, 2, i + 1, arrow_text, text_color=text_col, bgcolor=row_bg, text_size=size_chosen, text_halign=text.align_center)
+        table.cell(rcds_table, 3, i + 1, val > buy_trig ? "🔵 Bull" : val < sell_trig ? "🔴 Bear" : "⚪ Wait", text_color=text_col, bgcolor=row_bg, text_size=size_chosen, text_halign=text.align_center)
+
+    // Footer row displaying active Trigger Level & TF Scope
+    int last_row = array.size(tf_labels) + 1
+    table.cell(rcds_table, 0, last_row, trigger_mode, text_color=color.white, bgcolor=color.rgb(40, 40, 40), text_size=size_chosen, text_halign=text.align_center)
+    table.cell(rcds_table, 1, last_row, "±" + str.tostring(trig_val, "#.##"), text_color=color.white, bgcolor=color.rgb(40, 40, 40), text_size=size_chosen, text_halign=text.align_center)
+    table.cell(rcds_table, 2, last_row, "Scope", text_color=color.white, bgcolor=color.rgb(40, 40, 40), text_size=size_chosen, text_halign=text.align_center)
+    table.cell(rcds_table, 3, last_row, active_tf_scope, text_color=color.white, bgcolor=color.rgb(40, 40, 40), text_size=size_chosen, text_halign=text.align_center)
