@@ -52,3 +52,6 @@ Two built-in alert conditions are available under TradingView's **Add Alert** me
 ## License
 
 This Pine Script™ code is subject to the terms of the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
+
+
+Credits to the Original Creator of the Script, as I have added a few small tweaks. found the script online, but cant seem to source the exact location again. 
