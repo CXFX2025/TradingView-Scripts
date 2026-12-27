@@ -22,7 +22,7 @@ A Pine Script™ v6 indicator for TradingView that combines **dynamic Fair Value
 1. Open [TradingView](https://www.tradingview.com/) and load any chart.
 2. Open the **Pine Editor** panel at the bottom of the screen.
 3. Click **Open** → **New blank indicator**.
-4. Copy the contents of [`cxfx27-fvg-ipda-vaults.pine`](./cxfx27-fvg-ipda-vaults.pine) and paste it into the editor, replacing any existing code.
+4. Copy the contents of [`fvg-ipda-vaults.pine`](./cxfx27-fvg-ipda-vaults.pine) and paste it into the editor, replacing any existing code.
 5. Click **Save** and name it `cxfx27 FVG & IPDA 20/40/60 Vaults`.
 6. Click **Add to chart**.
 
