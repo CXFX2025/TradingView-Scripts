@@ -1,0 +1,60 @@
+//@version=6
+indicator("23 & 55 EMA Close Signals", overlay=true)
+
+// --- Inputs ---
+fastLen = input.int(23, title="Fast EMA Length", minval=1)
+slowLen = input.int(55, title="Slow EMA Length", minval=1)
+requireCloseConfirm = input.bool(true, title="Require Close Beyond Both EMAs")
+
+// --- Calculate EMAs ---
+ema23 = ta.ema(close, fastLen)
+ema55 = ta.ema(close, slowLen)
+
+// Compute crosses at global scope (avoids v6 lazy-evaluation issues)
+emaCrossUp   = ta.crossover(ema23, ema55)
+emaCrossDown = ta.crossunder(ema23, ema55)
+
+// Close confirmation on confirmed (closed) bars
+isClosed = barstate.isconfirmed
+buyCloseOk  = not requireCloseConfirm or (close > ema23 and close > ema55)
+sellCloseOk = not requireCloseConfirm or (close < ema23 and close < ema55)
+
+buySignal  = isClosed and emaCrossUp and buyCloseOk
+sellSignal = isClosed and emaCrossDown and sellCloseOk
+
+// --- Plot EMAs ---
+plot(ema23, title="23 EMA", color=color.new(#00b0ff, 0), linewidth=2)
+plot(ema55, title="55 EMA", color=color.new(#ff9800, 0), linewidth=2)
+
+// --- Plot Buy & Sell Markers on Chart ---
+plotshape(
+     series=buySignal,
+     title="Buy Signal",
+     style=shape.triangleup,
+     location=location.belowbar,
+     color=color.new(#00c853, 0),
+     size=size.normal,
+     text="BUY",
+     textcolor=color.new(#00c853, 0)
+ )
+
+plotshape(
+     series=sellSignal,
+     title="Sell Signal",
+     style=shape.triangledown,
+     location=location.abovebar,
+     color=color.new(#ff1744, 0),
+     size=size.normal,
+     text="SELL",
+     textcolor=color.new(#ff1744, 0)
+ )
+
+// --- Alerts ---
+alertcondition(buySignal, title="23/55 EMA Buy (Close)", message="BUY signal on {{ticker}} ({{interval}}) at close {{close}} — 23 EMA crossed above 55 EMA.")
+alertcondition(sellSignal, title="23/55 EMA Sell (Close)", message="SELL signal on {{ticker}} ({{interval}}) at close {{close}} — 23 EMA crossed below 55 EMA.")
+
+if buySignal
+    alert("BUY {{ticker}} (" + timeframe.period + ") at close " + str.tostring(close), alert.freq_once_per_bar_close)
+
+if sellSignal
+    alert("SELL {{ticker}} (" + timeframe.period + ") at close " + str.tostring(close), alert.freq_once_per_bar_close)
