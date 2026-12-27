@@ -44,14 +44,12 @@ Two built-in alert conditions are available under TradingView's **Add Alert** me
 - **Long:** Triggers when `Level 0` crosses above `Level 5`.
 - **Short:** Triggers when `Level 0` crosses below `Level 5`.
 
-## Notes
+## Notes & Credits
 
 - Built for **Pine Script™ v6**.
+- Credits to the original script creator—this version includes minor tweaks, and the original source link could not be re-located.
 - If you upload a screenshot under a different filename, update the image line at the top of this README (keeping URL encoding like `%20` for spaces if needed) to match its exact name and capitalization.
 
 ## License
 
 This Pine Script™ code is subject to the terms of the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
-
-
-Credits to the Original Creator of the Script, as I have added a few small tweaks. found the script online, but cant seem to source the exact location again. 
