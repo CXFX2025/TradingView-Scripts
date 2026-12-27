@@ -17,7 +17,7 @@ A Pine Script™ v6 trend-following and scalping indicator for TradingView that 
 1. Open [TradingView](https://www.tradingview.com/) and load any chart.
 2. Open the **Pine Editor** panel at the bottom of the screen.
 3. Click **Open** → **New blank indicator**.
-4. Copy the contents of [`cxfx-supertrend-scalper.pine`](https://github.com/knysnafx/TradingView-Scripts/blob/main/cxfx%20SuperTrend%20Scalper/cxfx-supertrend-scalper.pine) and paste it into the editor, replacing any existing code.
+4. Copy the contents of [`cxfx Supertrend Scalper.pine`](./cxfx%20Supertrend%20Scalper.pine) and paste it into the editor, replacing any existing code.
 5. Click **Save** and name it `cxfx Supertrend Scalper`.
 6. Click **Add to chart**.
 
