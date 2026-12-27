@@ -1,4 +1,4 @@
-# FVG & IPDA 20/40/60 Vaults
+[# FVG & IPDA 20/40/60 Vaults
 
 A Pine Script™ v6 indicator for TradingView that combines **dynamic Fair Value Gap (FVG) tracking** with **overlap zones**, **IPDA 20/40/60-day liquidity vaults** (High, Low, and 50% Equilibrium), and a configurable **Daily Opening Price** line (`SAST` or `New York` reset).
 
@@ -56,3 +56,4 @@ A Pine Script™ v6 indicator for TradingView that combines **dynamic Fair Value
 ## License
 
 Feel free to use, modify, and share with attribution.
+](https://github.com/CXFX2025/TradingView-Scripts/tree/main/fvg-ipda-vaults)
