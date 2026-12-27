@@ -2,7 +2,7 @@
 
 A Pine Script™ v6 trend-following and scalping indicator for TradingView that plots a 6-layer **T3 Moving Average gradient ribbon** with customizable smoothing (**Kaufman / AMA / T3**), extensive price source options (including standard and smoothed Heikin-Ashi), bar coloring, and crossover Buy/Sell signals with alerts.
 
-![cxfx Supertrend Scalper](./Supertrend_Scalper.PNG)
+![cxfx Supertrend Scalper](./SuperTrend_Scalper.PNG)
 
 ## Features
 
