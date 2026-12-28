@@ -171,8 +171,8 @@ lPmLow  := f_sync_day_line(lPmLow,  showPmHL,    pmLow,     pmSegStart, color.ne
 lRes    := f_sync_day_line(lRes,    showDailySR, lastRes,   segStart,   color.new(#795548, 0), "solid")
 lSup    := f_sync_day_line(lSup,    showDailySR, lastSup,   segStart,   color.new(#795548, 0), "solid")
 
-lblYdHigh := f_sync_lvl_label(lblYdHigh, showYdHL and showLvlLabels, dayYdHigh, bar_index + 1, ydCol, "D-High")
-lblYdLow  := f_sync_lvl_label(lblYdLow,  showYdHL and showLvlLabels, dayYdLow,  bar_index + 1, ydCol, "D-Low")
+lblYdHigh := f_sync_lvl_label(lblYdHigh, showYdHL and showLvlLabels, dayYdHigh, bar_index + 1, ydCol, "PDH")
+lblYdLow  := f_sync_lvl_label(lblYdLow,  showYdHL and showLvlLabels, dayYdLow,  bar_index + 1, ydCol, "PDL")
 
 bool inTradeSess = not useSessGate or not na(time(timeframe.period, tradeSess, tzStr))
 
