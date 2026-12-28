@@ -1,4 +1,4 @@
-cxfx - Buy-Sell Pro Trade//@version=6
+//@version=6
 //@author = yashgode9 [YASH NANDKUMAR GODE] 
 
 import yashgode9/signalLib_yashgode9/2 as signalLib
@@ -47,8 +47,12 @@ if bool(ta.change(direction))
 line zeezee = na
 label point = na
 
+string activeTz = alertTz != '' ? alertTz : syminfo.timezone
+string labelDate = str.format_time(time, 'dd/MM/yyyy', activeTz)
+string labelTime = str.format_time(time, 'HH:mm', activeTz)
+
 if repaint
-    nowPoint := direction < 0 ? 'BUY NOW' : 'SELL NOW'
+    nowPoint := (direction < 0 ? 'Buy Now' : 'Sell Now') + '\n' + labelDate + '\n' + labelTime
     point := label.new(
          zee2,
          nowPoint,
@@ -68,7 +72,9 @@ else
     if direction != direction[1]
         field_2 := zee2.price
         field_3 := zee2.price
-        nowPoint := direction[1] < 0 ? 'BUY NOW' : 'SELL NOW'
+        string prevDate = str.format_time(time[1], 'dd/MM/yyyy', activeTz)
+        string prevTime = str.format_time(time[1], 'HH:mm', activeTz)
+        nowPoint := (direction[1] < 0 ? 'Buy Now' : 'Sell Now') + '\n' + prevDate + '\n' + prevTime
         point := label.new(
              zee2[1],
              nowPoint,
@@ -82,10 +88,10 @@ else
 
 // Alert function for direction change with Date & Time
 if bool(ta.change(direction))
-    string dtStr = str.format_time(time, 'yyyy-MM-dd HH:mm:ss', alertTz != '' ? alertTz : syminfo.timezone)
+    string dtStr = str.format_time(time, 'yyyy-MM-dd HH:mm:ss', activeTz)
     if direction > 0
-        alert('SELL NOW signal generated on ' + syminfo.ticker + ' @ ' + str.tostring(close, format.mintick) + ' | ' + dtStr, alert.freq_once_per_bar_close)
+        alert('Sell Now signal generated on ' + syminfo.ticker + ' @ ' + str.tostring(close, format.mintick) + ' | ' + dtStr, alert.freq_once_per_bar_close)
     else
-        alert('BUY NOW signal generated on ' + syminfo.ticker + ' @ ' + str.tostring(close, format.mintick) + ' | ' + dtStr, alert.freq_once_per_bar_close)
+        alert('Buy Now signal generated on ' + syminfo.ticker + ' @ ' + str.tostring(close, format.mintick) + ' | ' + dtStr, alert.freq_once_per_bar_close)
 
 //==========================================================================  The End Of Drama =========================================================================//
