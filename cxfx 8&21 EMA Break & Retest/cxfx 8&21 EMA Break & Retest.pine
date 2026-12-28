@@ -30,11 +30,11 @@ dayLines      = input.bool(true, "Plot Levels Only For Current Trading Day", gro
 grp_sess = "Session Clock & Ranges (SAST / NY)"
 tzMode      = input.string("SAST", "Clock Reference", options = ["SAST", "NY"], group = grp_sess)
 pmSession   = input.session("1100-1525", "Premarket Window (HHMM-HHMM)", group = grp_sess)
-showAsiaHL  = input.bool(true, "Asia High / Low", group = grp_sess)
+showAsiaHL  = input.bool(true, "Asia High / Low / EQ", group = grp_sess)
 asiaSess    = input.session("0100-0900", "Asia Session (HHMM-HHMM)", group = grp_sess)
-showLonHL   = input.bool(true, "London High / Low", group = grp_sess)
+showLonHL   = input.bool(true, "London High / Low / EQ", group = grp_sess)
 lonSess     = input.session("0900-1500", "London Session (HHMM-HHMM)", group = grp_sess)
-showNyHL    = input.bool(true, "NY High / Low", group = grp_sess)
+showNyHL    = input.bool(true, "NY High / Low / EQ", group = grp_sess)
 nySess      = input.session("1500-2200", "NY Session (HHMM-HHMM)", group = grp_sess)
 tradeSess   = input.session("0500-2300", "Active Trade Window", group = grp_sess)
 useSessGate = input.bool(false, "Only Trigger Inside Trade Window", group = grp_sess)
@@ -122,29 +122,41 @@ var label lblAsiaLow   = na
 var label lblAsiaEq    = na
 var label lblAsiaMid   = na
 
-// London Session High / Low (only forms once session starts)
+// London Session High / Low / EQ (box locked to session; lines/labels extend to EOD)
 int  lonVal     = time(timeframe.period, lonSess, tzStr)
 bool inLon      = not na(lonVal)
 bool lonStarted = false
 var float lonHigh     = na
 var float lonLow      = na
-var int   lonStartBar = bar_index
+var float lonMid      = na
+var int   lonStartBar = na
+var int   lonEndBar   = na
+var box   boxLon      = na
 var line  lLonHigh    = na
 var line  lLonLow     = na
+var line  lLonMid     = na
 var label lblLonHigh  = na
 var label lblLonLow   = na
+var label lblLonEq    = na
+var label lblLonMid   = na
 
-// NY Session High / Low (only forms once session starts)
+// NY Session High / Low / EQ (box locked to session; lines/labels extend to EOD)
 int  nyVal     = time(timeframe.period, nySess, tzStr)
 bool inNy      = not na(nyVal)
 bool nyStarted = false
 var float nyHigh     = na
 var float nyLow      = na
-var int   nyStartBar = bar_index
+var float nyMid      = na
+var int   nyStartBar = na
+var int   nyEndBar   = na
+var box   boxNy      = na
 var line  lNyHigh    = na
 var line  lNyLow     = na
+var line  lNyMid     = na
 var label lblNyHigh  = na
 var label lblNyLow   = na
+var label lblNyEq    = na
+var label lblNyMid   = na
 
 if newDay
     dayStartBar  := bar_index
@@ -157,8 +169,14 @@ if newDay
     asiaEndBar   := na
     lonHigh      := na
     lonLow       := na
+    lonMid       := na
+    lonStartBar  := na
+    lonEndBar    := na
     nyHigh       := na
     nyLow        := na
+    nyMid        := na
+    nyStartBar   := na
+    nyEndBar     := na
     if dayLines
         lYdHigh     := na
         lYdLow      := na
@@ -176,14 +194,22 @@ if newDay
         lblAsiaLow  := na
         lblAsiaEq   := na
         lblAsiaMid  := na
+        boxLon      := na
         lLonHigh    := na
         lLonLow     := na
+        lLonMid     := na
         lblLonHigh  := na
         lblLonLow   := na
+        lblLonEq    := na
+        lblLonMid   := na
+        boxNy       := na
         lNyHigh     := na
         lNyLow      := na
+        lNyMid      := na
         lblNyHigh   := na
         lblNyLow    := na
+        lblNyEq     := na
+        lblNyMid    := na
 
 if inAsia
     if na(asiaHigh)
@@ -205,7 +231,9 @@ if inLon
     else
         lonHigh := math.max(lonHigh, high)
         lonLow  := math.min(lonLow, low)
-lonStarted := not na(lonHigh) and not na(lonLow)
+    lonMid    := (lonHigh + lonLow) / 2.0
+    lonEndBar := bar_index
+lonStarted := not na(lonHigh) and not na(lonLow) and not na(lonMid) and not na(lonStartBar) and not na(lonEndBar)
 
 if inNy
     if na(nyHigh)
@@ -215,7 +243,9 @@ if inNy
     else
         nyHigh := math.max(nyHigh, high)
         nyLow  := math.min(nyLow, low)
-nyStarted := not na(nyHigh) and not na(nyLow)
+    nyMid    := (nyHigh + nyLow) / 2.0
+    nyEndBar := bar_index
+nyStarted := not na(nyHigh) and not na(nyLow) and not na(nyMid) and not na(nyStartBar) and not na(nyEndBar)
 
 if not na(dPivHigh)
     lastRes := dPivHigh
@@ -270,9 +300,60 @@ f_sync_lvl_label(label lbl, bool enabled, float price, int barIdx, color col, st
         out := na
     out
 
+// Helper to sync a session box strictly from session start to session end
+f_sync_session_box(box b, bool enabled, int startBar, int endBar, float topPrice, float botPrice, color bgCol, color borderCol) =>
+    box out = b
+    if enabled
+        if na(out)
+            out := box.new(
+                 startBar,
+                 topPrice,
+                 endBar,
+                 botPrice,
+                 xloc = xloc.bar_index,
+                 bgcolor = bgCol,
+                 border_color = borderCol,
+                 border_width = 1
+             )
+        else
+            box.set_left(out, startBar)
+            box.set_top(out, topPrice)
+            box.set_right(out, endBar)
+            box.set_bottom(out, botPrice)
+    else if not na(out)
+        box.delete(out)
+        out := na
+    out
+
+// Helper to sync centered session label inside the session box
+f_sync_session_mid_label(label lbl, bool enabled, int startBar, int endBar, float midPrice, string txt, color txtCol) =>
+    label out = lbl
+    if enabled
+        int midBar = int(math.round((startBar + endBar) / 2.0))
+        if na(out)
+            out := label.new(
+                 midBar,
+                 midPrice,
+                 txt,
+                 xloc = xloc.bar_index,
+                 style = label.style_none,
+                 textcolor = txtCol,
+                 size = size.normal
+             )
+        else
+            label.set_x(out, midBar)
+            label.set_y(out, midPrice)
+            label.set_text(out, txt)
+    else if not na(out)
+        label.delete(out)
+        out := na
+    out
+
 int segStart     = dayLines ? dayStartBar : 0
 int pmSegStart   = dayLines ? math.max(dayStartBar, pmStartBar) : 0
 int asiaSegStart = dayLines ? math.max(dayStartBar, nz(asiaStartBar, dayStartBar)) : nz(asiaStartBar, 0)
+int lonSegStart  = dayLines ? math.max(dayStartBar, nz(lonStartBar, dayStartBar))  : nz(lonStartBar, 0)
+int nySegStart   = dayLines ? math.max(dayStartBar, nz(nyStartBar, dayStartBar))   : nz(nyStartBar, 0)
 
 color ydCol   = color.new(#000000, 0)
 color asiaCol = color.new(#8e24aa, 0)
@@ -289,65 +370,44 @@ lSup    := f_sync_day_line(lSup,    showDailySR, lastSup,   segStart,   color.ne
 lAsiaHigh := f_sync_day_line(lAsiaHigh, showAsiaHL and asiaStarted, asiaHigh, asiaSegStart, asiaCol, "dotted")
 lAsiaLow  := f_sync_day_line(lAsiaLow,  showAsiaHL and asiaStarted, asiaLow,  asiaSegStart, asiaCol, "dotted")
 lAsiaMid  := f_sync_day_line(lAsiaMid,  showAsiaHL and asiaStarted, asiaMid,  asiaSegStart, asiaCol, "dashed")
-lLonHigh  := f_sync_day_line(lLonHigh,  showLonHL  and lonStarted,  lonHigh,  lonStartBar,  lonCol,  "dotted")
-lLonLow   := f_sync_day_line(lLonLow,   showLonHL  and lonStarted,  lonLow,   lonStartBar,  lonCol,  "dotted")
-lNyHigh   := f_sync_day_line(lNyHigh,   showNyHL   and nyStarted,   nyHigh,   nyStartBar,   nyCol,   "dotted")
-lNyLow    := f_sync_day_line(lNyLow,    showNyHL   and nyStarted,   nyLow,    nyStartBar,   nyCol,   "dotted")
 
-// Asian Session rectangle strictly from session start to session end (no EOD extension)
+lLonHigh  := f_sync_day_line(lLonHigh,  showLonHL  and lonStarted,  lonHigh,  lonSegStart,  lonCol,  "dotted")
+lLonLow   := f_sync_day_line(lLonLow,   showLonHL  and lonStarted,  lonLow,   lonSegStart,  lonCol,  "dotted")
+lLonMid   := f_sync_day_line(lLonMid,   showLonHL  and lonStarted,  lonMid,   lonSegStart,  lonCol,  "dashed")
+
+lNyHigh   := f_sync_day_line(lNyHigh,   showNyHL   and nyStarted,   nyHigh,   nySegStart,   nyCol,   "dotted")
+lNyLow    := f_sync_day_line(lNyLow,    showNyHL   and nyStarted,   nyLow,    nySegStart,   nyCol,   "dotted")
+lNyMid    := f_sync_day_line(lNyMid,    showNyHL   and nyStarted,   nyMid,    nySegStart,   nyCol,   "dashed")
+
+// Session boxes strictly from session start to session end (no EOD extension)
 bool showAsiaBox = showAsiaHL and asiaStarted
-if showAsiaBox
-    if na(boxAsia)
-        boxAsia := box.new(
-             asiaStartBar,
-             asiaHigh,
-             asiaEndBar,
-             asiaLow,
-             xloc = xloc.bar_index,
-             bgcolor = color.new(#90a4ae, 75),
-             border_color = asiaCol,
-             border_width = 1
-         )
-    else
-        box.set_left(boxAsia, asiaStartBar)
-        box.set_top(boxAsia, asiaHigh)
-        box.set_right(boxAsia, asiaEndBar)
-        box.set_bottom(boxAsia, asiaLow)
-else if not na(boxAsia)
-    box.delete(boxAsia)
-    boxAsia := na
+bool showLonBox  = showLonHL  and lonStarted
+bool showNyBox   = showNyHL   and nyStarted
 
-// Centered ASIAN SESSION label inside the Asia box
-if showAsiaBox
-    int   asiaMidBar   = int(math.round((asiaStartBar + asiaEndBar) / 2.0))
-    float asiaMidPrice = asiaMid
-    if na(lblAsiaMid)
-        lblAsiaMid := label.new(
-             asiaMidBar,
-             asiaMidPrice,
-             "ASIAN SESSION",
-             xloc = xloc.bar_index,
-             style = label.style_none,
-             textcolor = color.new(#1b5e20, 0),
-             size = size.normal
-         )
-    else
-        label.set_x(lblAsiaMid, asiaMidBar)
-        label.set_y(lblAsiaMid, asiaMidPrice)
-        label.set_text(lblAsiaMid, "ASIAN SESSION")
-else if not na(lblAsiaMid)
-    label.delete(lblAsiaMid)
-    lblAsiaMid := na
+boxAsia := f_sync_session_box(boxAsia, showAsiaBox, asiaStartBar, asiaEndBar, asiaHigh, asiaLow, color.new(#90a4ae, 75), asiaCol)
+boxLon  := f_sync_session_box(boxLon,  showLonBox,  lonStartBar,  lonEndBar,  lonHigh,  lonLow,  color.new(#ffb74d, 80), lonCol)
+boxNy   := f_sync_session_box(boxNy,   showNyBox,   nyStartBar,   nyEndBar,   nyHigh,   nyLow,   color.new(#4db6ac, 80), nyCol)
 
+// Centered session labels inside each box
+lblAsiaMid := f_sync_session_mid_label(lblAsiaMid, showAsiaBox, asiaStartBar, asiaEndBar, asiaMid, "ASIA",  color.new(#1b5e20, 0))
+lblLonMid  := f_sync_session_mid_label(lblLonMid,  showLonBox,  lonStartBar,  lonEndBar,  lonMid,  "LONDON", color.new(#e65100, 0))
+lblNyMid   := f_sync_session_mid_label(lblNyMid,   showNyBox,   nyStartBar,   nyEndBar,   nyMid,   "NYEW YORK",     color.new(#004d40, 0))
+
+// Right-side price labels for High, EQ, and Low
 lblYdHigh   := f_sync_lvl_label(lblYdHigh,   showYdHL and showLvlLabels,                 dayYdHigh, bar_index + 1, ydCol,   "PDH")
 lblYdLow    := f_sync_lvl_label(lblYdLow,    showYdHL and showLvlLabels,                 dayYdLow,  bar_index + 1, ydCol,   "PDL")
-lblAsiaHigh := f_sync_lvl_label(lblAsiaHigh, showAsiaHL and showLvlLabels and asiaStarted, asiaHigh,  bar_index + 1, asiaCol, "ASH")
-lblAsiaEq   := f_sync_lvl_label(lblAsiaEq,   showAsiaHL and showLvlLabels and asiaStarted, asiaMid,   bar_index + 1, asiaCol, "AS EQ")
-lblAsiaLow  := f_sync_lvl_label(lblAsiaLow,  showAsiaHL and showLvlLabels and asiaStarted, asiaLow,   bar_index + 1, asiaCol, "ASL")
-lblLonHigh  := f_sync_lvl_label(lblLonHigh,  showLonHL  and showLvlLabels and lonStarted,  lonHigh,   bar_index + 1, lonCol,  "LOH")
-lblLonLow   := f_sync_lvl_label(lblLonLow,   showLonHL  and showLvlLabels and lonStarted,  lonLow,    bar_index + 1, lonCol,  "LOL")
-lblNyHigh   := f_sync_lvl_label(lblNyHigh,   showNyHL   and showLvlLabels and nyStarted,   nyHigh,    bar_index + 1, nyCol,   "NYH")
-lblNyLow    := f_sync_lvl_label(lblNyLow,    showNyHL   and showLvlLabels and nyStarted,   nyLow,     bar_index + 1, nyCol,   "NYL")
+
+lblAsiaHigh := f_sync_lvl_label(lblAsiaHigh, showAsiaHL and showLvlLabels and asiaStarted, asiaHigh, bar_index + 1, asiaCol, "ASH")
+lblAsiaEq   := f_sync_lvl_label(lblAsiaEq,   showAsiaHL and showLvlLabels and asiaStarted, asiaMid,  bar_index + 1, asiaCol, "AS EQ")
+lblAsiaLow  := f_sync_lvl_label(lblAsiaLow,  showAsiaHL and showLvlLabels and asiaStarted, asiaLow,  bar_index + 1, asiaCol, "ASL")
+
+lblLonHigh  := f_sync_lvl_label(lblLonHigh,  showLonHL and showLvlLabels and lonStarted,   lonHigh,  bar_index + 1, lonCol,  "LOH")
+lblLonEq    := f_sync_lvl_label(lblLonEq,    showLonHL and showLvlLabels and lonStarted,   lonMid,   bar_index + 1, lonCol,  "LO EQ")
+lblLonLow   := f_sync_lvl_label(lblLonLow,   showLonHL and showLvlLabels and lonStarted,   lonLow,   bar_index + 1, lonCol,  "LOL")
+
+lblNyHigh   := f_sync_lvl_label(lblNyHigh,   showNyHL and showLvlLabels and nyStarted,     nyHigh,   bar_index + 1, nyCol,   "NYH")
+lblNyEq     := f_sync_lvl_label(lblNyEq,     showNyHL and showLvlLabels and nyStarted,     nyMid,    bar_index + 1, nyCol,   "NY EQ")
+lblNyLow    := f_sync_lvl_label(lblNyLow,    showNyHL and showLvlLabels and nyStarted,     nyLow,    bar_index + 1, nyCol,   "NYL")
 
 bool inTradeSess = not useSessGate or not na(time(timeframe.period, tradeSess, tzStr))
 
@@ -396,9 +456,11 @@ if showAsiaHL and asiaStarted
     array.push(keyLevels, asiaLow)
 if showLonHL and lonStarted
     array.push(keyLevels, lonHigh)
+    array.push(keyLevels, lonMid)
     array.push(keyLevels, lonLow)
 if showNyHL and nyStarted
     array.push(keyLevels, nyHigh)
+    array.push(keyLevels, nyMid)
     array.push(keyLevels, nyLow)
 
 // ============================================================================
