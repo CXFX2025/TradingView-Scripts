@@ -4,7 +4,8 @@ indicator(
      shorttitle = "8 & 21 EMA",
      overlay = true,
      max_labels_count = 100,
-     max_lines_count = 300
+     max_lines_count = 300,
+     max_boxes_count = 100
  )
 
 // ============================================================================
@@ -103,17 +104,22 @@ else if inPm
     pmHigh     := pmCurrHigh
     pmLow      := pmCurrLow
 
-// Asia Session High / Low (only forms once session starts)
+// Asia Session High / Low / EQ (box locked to session; lines/labels extend to EOD)
 int  asiaVal     = time(timeframe.period, asiaSess, tzStr)
 bool inAsia      = not na(asiaVal)
 bool asiaStarted = false
 var float asiaHigh     = na
 var float asiaLow      = na
-var int   asiaStartBar = bar_index
+var float asiaMid      = na
+var int   asiaStartBar = na
+var int   asiaEndBar   = na
+var box   boxAsia      = na
 var line  lAsiaHigh    = na
 var line  lAsiaLow     = na
+var line  lAsiaMid     = na
 var label lblAsiaHigh  = na
 var label lblAsiaLow   = na
+var label lblAsiaEq    = na
 var label lblAsiaMid   = na
 
 // London Session High / Low (only forms once session starts)
@@ -141,15 +147,18 @@ var label lblNyHigh  = na
 var label lblNyLow   = na
 
 if newDay
-    dayStartBar := bar_index
-    dayYdHigh   := ydHigh
-    dayYdLow    := ydLow
-    asiaHigh    := na
-    asiaLow     := na
-    lonHigh     := na
-    lonLow      := na
-    nyHigh      := na
-    nyLow       := na
+    dayStartBar  := bar_index
+    dayYdHigh    := ydHigh
+    dayYdLow     := ydLow
+    asiaHigh     := na
+    asiaLow      := na
+    asiaMid      := na
+    asiaStartBar := na
+    asiaEndBar   := na
+    lonHigh      := na
+    lonLow       := na
+    nyHigh       := na
+    nyLow        := na
     if dayLines
         lYdHigh     := na
         lYdLow      := na
@@ -159,10 +168,13 @@ if newDay
         lSup        := na
         lblYdHigh   := na
         lblYdLow    := na
+        boxAsia     := na
         lAsiaHigh   := na
         lAsiaLow    := na
+        lAsiaMid    := na
         lblAsiaHigh := na
         lblAsiaLow  := na
+        lblAsiaEq   := na
         lblAsiaMid  := na
         lLonHigh    := na
         lLonLow     := na
@@ -181,7 +193,9 @@ if inAsia
     else
         asiaHigh := math.max(asiaHigh, high)
         asiaLow  := math.min(asiaLow, low)
-asiaStarted := not na(asiaHigh) and not na(asiaLow)
+    asiaMid    := (asiaHigh + asiaLow) / 2.0
+    asiaEndBar := bar_index
+asiaStarted := not na(asiaHigh) and not na(asiaLow) and not na(asiaMid) and not na(asiaStartBar) and not na(asiaEndBar)
 
 if inLon
     if na(lonHigh)
@@ -212,24 +226,28 @@ if not na(dPivLow)
     if dayLines
         lSup := na
 
-// Helper to draw or extend an intraday segment from startBar to current bar_index
-f_sync_day_line(line ln, bool enabled, float price, int startBar, color col, string styleMode) =>
+// Helper to draw or extend a segment from startBar to endBar
+f_sync_segment_line(line ln, bool enabled, float price, int startBar, int endBar, color col, string styleMode) =>
     line out = ln
-    if enabled and not na(price)
-        string lstyle = styleMode == "dashed" ? line.style_dashed : line.style_solid
+    if enabled and not na(price) and not na(startBar) and not na(endBar)
+        string lstyle = styleMode == "dashed" ? line.style_dashed : (styleMode == "dotted" ? line.style_dotted : line.style_solid)
         if na(out)
-            out := line.new(startBar, price, bar_index, price, xloc = xloc.bar_index, color = col, style = lstyle, width = 1)
+            out := line.new(startBar, price, endBar, price, xloc = xloc.bar_index, color = col, style = lstyle, width = 1)
         else
             line.set_x1(out, startBar)
             line.set_y1(out, price)
-            line.set_x2(out, bar_index)
+            line.set_x2(out, endBar)
             line.set_y2(out, price)
     out
+
+// Helper to draw or extend an intraday segment from startBar to current bar_index
+f_sync_day_line(line ln, bool enabled, float price, int startBar, color col, string styleMode) =>
+    f_sync_segment_line(ln, enabled, price, startBar, bar_index, col, styleMode)
 
 // Helper to sync right-side price label on levels
 f_sync_lvl_label(label lbl, bool enabled, float price, int barIdx, color col, string tag) =>
     label out = lbl
-    if enabled and not na(price)
+    if enabled and not na(price) and not na(barIdx)
         string txt = tag + " " + str.tostring(price, format.mintick)
         if na(out)
             out := label.new(
@@ -252,8 +270,9 @@ f_sync_lvl_label(label lbl, bool enabled, float price, int barIdx, color col, st
         out := na
     out
 
-int segStart   = dayLines ? dayStartBar : 0
-int pmSegStart = dayLines ? math.max(dayStartBar, pmStartBar) : 0
+int segStart     = dayLines ? dayStartBar : 0
+int pmSegStart   = dayLines ? math.max(dayStartBar, pmStartBar) : 0
+int asiaSegStart = dayLines ? math.max(dayStartBar, nz(asiaStartBar, dayStartBar)) : nz(asiaStartBar, 0)
 
 color ydCol   = color.new(#000000, 0)
 color asiaCol = color.new(#8e24aa, 0)
@@ -267,23 +286,41 @@ lPmLow  := f_sync_day_line(lPmLow,  showPmHL,    pmLow,     pmSegStart, color.ne
 lRes    := f_sync_day_line(lRes,    showDailySR, lastRes,   segStart,   color.new(#795548, 0), "solid")
 lSup    := f_sync_day_line(lSup,    showDailySR, lastSup,   segStart,   color.new(#795548, 0), "solid")
 
-lAsiaHigh := f_sync_day_line(lAsiaHigh, showAsiaHL and asiaStarted, asiaHigh, asiaStartBar, asiaCol, "dotted")
-lAsiaLow  := f_sync_day_line(lAsiaLow,  showAsiaHL and asiaStarted, asiaLow,  asiaStartBar, asiaCol, "dotted")
+lAsiaHigh := f_sync_day_line(lAsiaHigh, showAsiaHL and asiaStarted, asiaHigh, asiaSegStart, asiaCol, "dotted")
+lAsiaLow  := f_sync_day_line(lAsiaLow,  showAsiaHL and asiaStarted, asiaLow,  asiaSegStart, asiaCol, "dotted")
+lAsiaMid  := f_sync_day_line(lAsiaMid,  showAsiaHL and asiaStarted, asiaMid,  asiaSegStart, asiaCol, "dashed")
 lLonHigh  := f_sync_day_line(lLonHigh,  showLonHL  and lonStarted,  lonHigh,  lonStartBar,  lonCol,  "dotted")
 lLonLow   := f_sync_day_line(lLonLow,   showLonHL  and lonStarted,  lonLow,   lonStartBar,  lonCol,  "dotted")
 lNyHigh   := f_sync_day_line(lNyHigh,   showNyHL   and nyStarted,   nyHigh,   nyStartBar,   nyCol,   "dotted")
 lNyLow    := f_sync_day_line(lNyLow,    showNyHL   and nyStarted,   nyLow,    nyStartBar,   nyCol,   "dotted")
 
-// Light green fill between Asia High and Asia Low (only once session starts)
-bool showAsiaFill = showAsiaHL and asiaStarted and (not dayLines or bar_index >= asiaStartBar)
-pAsiaHigh = plot(showAsiaFill ? asiaHigh : na, "Asia High Fill", display = display.none)
-pAsiaLow  = plot(showAsiaFill ? asiaLow  : na, "Asia Low Fill",  display = display.none)
-fill(pAsiaHigh, pAsiaLow, color = color.new(#90a4ae, 35), title = "Asia Range Fill")
+// Asian Session rectangle strictly from session start to session end (no EOD extension)
+bool showAsiaBox = showAsiaHL and asiaStarted
+if showAsiaBox
+    if na(boxAsia)
+        boxAsia := box.new(
+             asiaStartBar,
+             asiaHigh,
+             asiaEndBar,
+             asiaLow,
+             xloc = xloc.bar_index,
+             bgcolor = color.new(#90a4ae, 75),
+             border_color = asiaCol,
+             border_width = 1
+         )
+    else
+        box.set_left(boxAsia, asiaStartBar)
+        box.set_top(boxAsia, asiaHigh)
+        box.set_right(boxAsia, asiaEndBar)
+        box.set_bottom(boxAsia, asiaLow)
+else if not na(boxAsia)
+    box.delete(boxAsia)
+    boxAsia := na
 
 // Centered ASIAN SESSION label inside the Asia box
-if showAsiaFill
-    int   asiaMidBar   = int(math.round((asiaStartBar + bar_index) / 2.0))
-    float asiaMidPrice = (asiaHigh + asiaLow) / 2.0
+if showAsiaBox
+    int   asiaMidBar   = int(math.round((asiaStartBar + asiaEndBar) / 2.0))
+    float asiaMidPrice = asiaMid
     if na(lblAsiaMid)
         lblAsiaMid := label.new(
              asiaMidBar,
@@ -304,12 +341,13 @@ else if not na(lblAsiaMid)
 
 lblYdHigh   := f_sync_lvl_label(lblYdHigh,   showYdHL and showLvlLabels,                 dayYdHigh, bar_index + 1, ydCol,   "PDH")
 lblYdLow    := f_sync_lvl_label(lblYdLow,    showYdHL and showLvlLabels,                 dayYdLow,  bar_index + 1, ydCol,   "PDL")
-lblAsiaHigh := f_sync_lvl_label(lblAsiaHigh, showAsiaHL and showLvlLabels and asiaStarted, asiaHigh, bar_index + 1, asiaCol, "ASH")
-lblAsiaLow  := f_sync_lvl_label(lblAsiaLow,  showAsiaHL and showLvlLabels and asiaStarted, asiaLow,  bar_index + 1, asiaCol, "ASL")
-lblLonHigh  := f_sync_lvl_label(lblLonHigh,  showLonHL  and showLvlLabels and lonStarted,  lonHigh,  bar_index + 1, lonCol,  "LOH")
-lblLonLow   := f_sync_lvl_label(lblLonLow,   showLonHL  and showLvlLabels and lonStarted,  lonLow,   bar_index + 1, lonCol,  "LOL")
-lblNyHigh   := f_sync_lvl_label(lblNyHigh,   showNyHL   and showLvlLabels and nyStarted,   nyHigh,   bar_index + 1, nyCol,   "NYH")
-lblNyLow    := f_sync_lvl_label(lblNyLow,    showNyHL   and showLvlLabels and nyStarted,   nyLow,    bar_index + 1, nyCol,   "NYL")
+lblAsiaHigh := f_sync_lvl_label(lblAsiaHigh, showAsiaHL and showLvlLabels and asiaStarted, asiaHigh,  bar_index + 1, asiaCol, "ASH")
+lblAsiaEq   := f_sync_lvl_label(lblAsiaEq,   showAsiaHL and showLvlLabels and asiaStarted, asiaMid,   bar_index + 1, asiaCol, "AS EQ")
+lblAsiaLow  := f_sync_lvl_label(lblAsiaLow,  showAsiaHL and showLvlLabels and asiaStarted, asiaLow,   bar_index + 1, asiaCol, "ASL")
+lblLonHigh  := f_sync_lvl_label(lblLonHigh,  showLonHL  and showLvlLabels and lonStarted,  lonHigh,   bar_index + 1, lonCol,  "LOH")
+lblLonLow   := f_sync_lvl_label(lblLonLow,   showLonHL  and showLvlLabels and lonStarted,  lonLow,    bar_index + 1, lonCol,  "LOL")
+lblNyHigh   := f_sync_lvl_label(lblNyHigh,   showNyHL   and showLvlLabels and nyStarted,   nyHigh,    bar_index + 1, nyCol,   "NYH")
+lblNyLow    := f_sync_lvl_label(lblNyLow,    showNyHL   and showLvlLabels and nyStarted,   nyLow,     bar_index + 1, nyCol,   "NYL")
 
 bool inTradeSess = not useSessGate or not na(time(timeframe.period, tradeSess, tzStr))
 
@@ -354,6 +392,7 @@ if showDailySR
         array.push(keyLevels, lastSup)
 if showAsiaHL and asiaStarted
     array.push(keyLevels, asiaHigh)
+    array.push(keyLevels, asiaMid)
     array.push(keyLevels, asiaLow)
 if showLonHL and lonStarted
     array.push(keyLevels, lonHigh)
