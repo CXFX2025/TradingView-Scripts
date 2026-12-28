@@ -1,0 +1,339 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0
+// https://mozilla.org/MPL/2.0/
+// © shamleytitus
+
+//@version=6
+indicator("cxfx Auto & Manual Fib", overlay = true, max_lines_count = 150, max_labels_count = 150, max_boxes_count = 80)
+
+// ==========================================
+// 1. GLOBAL USER INPUTS
+// ==========================================
+grp_tz = "Global Session Timezone (SAST / NY)"
+tzModeInput = input.string("SAST", "Active Timezone", options = ["SAST", "NY"], group = grp_tz)
+activeTz    = tzModeInput == "SAST" ? "Africa/Johannesburg" : "America/New_York"
+
+grp_text = "Global Label Text Size"
+globalTextSizeOpt = input.string("Normal", "Text Size", options = ["Small", "Normal", "Large"], group = grp_text)
+
+f_resolveTextSize(string opt) =>
+    switch opt
+        "Small"  => size.small
+        "Normal" => size.normal
+        "Large"  => size.large
+        => size.small
+
+// ==========================================
+// 2. FIBONACCI & OTE INPUTS
+// ==========================================
+grp_fib = "Fibonacci & OTE Box"
+showFibSetup      = input.bool(true, "Show Fib / OTE Box & Levels", group = grp_fib)
+fibMode           = input.string("Auto Swing", "Fib Anchor Mode", options = ["Auto Swing", "Manual Anchors"], group = grp_fib)
+htfAnchorMode     = input.string("1H Lock (60m)", "HTF Anchor Lock", options = ["Off (Chart TF)", "1H Lock (60m)", "4H Lock (240m)", "1D Lock (1D)", "Custom TF"], group = grp_fib)
+customAnchorTf    = input.timeframe("60", "Custom Anchor Timeframe", group = grp_fib)
+showLocalOnHtf    = input.bool(false, "Also Show Smaller Chart-TF Fib (Faded)", group = grp_fib)
+
+swingLookback     = input.int(25, "Auto Swing Lookback Bars", minval = 2, maxval = 200, group = grp_fib)
+shallowCutoffOpt  = input.string("0.236", "Shallow Retrace Cutoff", options = ["0.236", "0.382", "0.50 EQ"], group = grp_fib)
+rejectBarsReq     = input.int(2, "Rejection Confirm Bars", minval = 1, maxval = 10, group = grp_fib)
+flipFibPolarity   = input.bool(false, "Flip Fib 0/1 Orientation (Override)", group = grp_fib)
+
+manualLowPrice    = input.float(3570.54, "Manual Low (1.0)", step = 0.01, group = grp_fib)
+manualHighPrice   = input.float(3778.13, "Manual High (0.0)", step = 0.01, group = grp_fib)
+manualSpanBars    = input.int(40, "Manual Span Bars (Left from Current)", minval = 5, maxval = 300, group = grp_fib)
+
+fibRightBars      = input.int(12, "Fib Right Extension (Bars Past Current)", minval = 0, maxval = 200, group = grp_fib)
+fibLabelRightBars = input.int(2, "Fib Label Offset Right of Grey Box (Bars)", minval = 0, maxval = 100, group = grp_fib)
+
+showFibMinor      = input.bool(true, "Show 0.236 & 0.382 Retracements", group = grp_fib)
+showEq050         = input.bool(true, "Show 0.50 Equilibrium Level", group = grp_fib)
+showFibExt        = input.bool(true, "Show ICT Expansion Levels (1.272 / 1.618 / 2.0)", group = grp_fib)
+showDiagLine      = input.bool(true, "Show Dashed Diagonal Line", group = grp_fib)
+showRangeBox      = input.bool(true, "Show Shaded Range Box", group = grp_fib)
+showOteFill       = input.bool(true, "Show OTE Zone Fill (0.62 - 0.785)", group = grp_fib)
+
+// ==========================================
+// 3. AUTO SWING & ANCHOR LOGIC (EXACT WORKING STATE MACHINE)
+// ==========================================
+float shallowRatio = switch shallowCutoffOpt
+    "0.236"   => 0.236
+    "0.382"   => 0.382
+    "0.50 EQ" => 0.50
+    => 0.236
+
+f_calcSwingLeg(int lookback, float shallowCut, int rejectReq) =>
+    int   fallbackLowRel  = ta.lowestbars(low, lookback)
+    int   fallbackHighRel = ta.highestbars(high, lookback)
+    int   fallbackLowBar  = math.max(0, bar_index + fallbackLowRel)
+    int   fallbackHighBar = math.max(0, bar_index + fallbackHighRel)
+    int   fallbackLowTime = time[math.min(bar_index, math.abs(fallbackLowRel))]
+    int   fallbackHighTime= time[math.min(bar_index, math.abs(fallbackHighRel))]
+    float fallbackLow     = ta.lowest(low, lookback)
+    float fallbackHigh    = ta.highest(high, lookback)
+
+    int   pivSpan    = math.max(2, math.min(50, math.round(lookback * 0.25)))
+    float rawPivLow  = ta.pivotlow(low, pivSpan, pivSpan)
+    float rawPivHigh = ta.pivothigh(high, pivSpan, pivSpan)
+    int   rawPivBar  = bar_index - pivSpan
+    int   rawPivTime = time[math.min(bar_index, pivSpan)]
+
+    var int   lastPivType     = 0
+    var int   lastPivBar      = na
+    var int   lastPivTime     = na
+    var float lastPivPrice    = na
+
+    var int   legStartBar     = na
+    var int   legStartTime    = na
+    var float legStartPrice   = na
+    var int   legEndBar       = na
+    var int   legEndTime      = na
+    var float legEndPrice     = na
+    var bool  legIsBull       = true
+    var bool  hasCompletedLeg = false
+    var bool  rejectionArmed  = false
+    var int   barsSinceNewExt = 0
+
+    bool newHighPiv = not na(rawPivHigh)
+    bool newLowPiv  = not na(rawPivLow)
+
+    if newHighPiv and newLowPiv
+        if lastPivType == 1 and rawPivHigh > lastPivPrice
+            lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivHigh
+        else if lastPivType == -1 and rawPivLow < lastPivPrice
+            lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivLow
+        else
+            lastPivType := 1, lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivHigh
+    else if newHighPiv
+        if lastPivType == -1 and not na(lastPivBar) and rawPivBar > lastPivBar
+            legStartBar := lastPivBar, legStartTime := lastPivTime, legStartPrice := lastPivPrice
+            legEndBar   := rawPivBar, legEndTime   := rawPivTime, legEndPrice   := rawPivHigh
+            legIsBull   := true, hasCompletedLeg := true
+            rejectionArmed := false, barsSinceNewExt := 0
+            lastPivType := 1, lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivHigh
+        else if lastPivType == 1 and rawPivHigh >= lastPivPrice
+            lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivHigh
+            if hasCompletedLeg and legIsBull and not rejectionArmed
+                legEndBar := rawPivBar, legEndTime := rawPivTime, legEndPrice := rawPivHigh, barsSinceNewExt := 0
+        else
+            lastPivType := 1, lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivHigh
+    else if newLowPiv
+        if lastPivType == 1 and not na(lastPivBar) and rawPivBar > lastPivBar
+            legStartBar := lastPivBar, legStartTime := lastPivTime, legStartPrice := lastPivPrice
+            legEndBar   := rawPivBar, legEndTime   := rawPivTime, legEndPrice   := rawPivLow
+            legIsBull   := false, hasCompletedLeg := true
+            rejectionArmed := false, barsSinceNewExt := 0
+            lastPivType := -1, lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivLow
+        else if lastPivType == -1 and rawPivLow <= lastPivPrice
+            lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivLow
+            if hasCompletedLeg and not legIsBull and not rejectionArmed
+                legEndBar := rawPivBar, legEndTime := rawPivTime, legEndPrice := rawPivLow, barsSinceNewExt := 0
+        else
+            lastPivType := -1, lastPivBar := rawPivBar, lastPivTime := rawPivTime, lastPivPrice := rawPivLow
+
+    if hasCompletedLeg and not na(legStartPrice) and not na(legEndPrice)
+        float curSpan = math.abs(legEndPrice - legStartPrice)
+        if legIsBull
+            float cutoffPrice = legEndPrice - curSpan * shallowCut
+            if high > legEndPrice
+                legEndPrice     := high, legEndBar := bar_index, legEndTime := time
+                rejectionArmed  := false, barsSinceNewExt := 0
+            else
+                barsSinceNewExt += 1
+                if barsSinceNewExt >= rejectReq and high < legEndPrice
+                    rejectionArmed := true
+            if rejectionArmed and close < cutoffPrice
+                rejectionArmed := false
+        else
+            float cutoffPrice = legEndPrice + curSpan * shallowCut
+            if low < legEndPrice
+                legEndPrice     := low, legEndBar := bar_index, legEndTime := time
+                rejectionArmed  := false, barsSinceNewExt := 0
+            else
+                barsSinceNewExt += 1
+                if barsSinceNewExt >= rejectReq and low > legEndPrice
+                    rejectionArmed := true
+            if rejectionArmed and close > cutoffPrice
+                rejectionArmed := false
+
+    int  maxLegAge = math.max(lookback * 4, 80)
+    bool legFresh  = hasCompletedLeg and not na(legStartBar) and not na(legEndBar) and (legEndBar > legStartBar) and ((bar_index - legEndBar) <= maxLegAge)
+    bool fbBullLeg = fallbackLowBar < fallbackHighBar
+
+    int   sBar  = legFresh ? legStartBar   : math.min(fallbackLowBar, fallbackHighBar)
+    int   eBar  = legFresh ? legEndBar     : math.max(fallbackLowBar, fallbackHighBar)
+    int   sTime = legFresh ? legStartTime  : (fbBullLeg ? fallbackLowTime : fallbackHighTime)
+    int   eTime = legFresh ? legEndTime    : (fbBullLeg ? fallbackHighTime : fallbackLowTime)
+    bool  bull  = legFresh ? (legEndPrice >= legStartPrice) : fbBullLeg
+    float lowP  = legFresh ? math.min(legStartPrice, legEndPrice) : fallbackLow
+    float highP = legFresh ? math.max(legStartPrice, legEndPrice) : fallbackHigh
+
+    [sBar, eBar, sTime, eTime, lowP, highP, bull]
+
+[cStartBar, cEndBar, cStartTime, cEndTime, cLow, cHigh, cBull] = f_calcSwingLeg(swingLookback, shallowRatio, rejectBarsReq)
+
+string anchorTf = switch htfAnchorMode
+    "Off (Chart TF)" => timeframe.period
+    "1H Lock (60m)"  => "60"
+    "4H Lock (240m)" => "240"
+    "1D Lock (1D)"   => "1D"
+    "Custom TF"      => customAnchorTf
+    => timeframe.period
+
+bool useHtfLock = (fibMode == "Auto Swing") and (htfAnchorMode != "Off (Chart TF)")
+
+[hStartBar, hEndBar, hStartTime, hEndTime, hLow, hHigh, hBull] = request.security(
+     syminfo.tickerid,
+     anchorTf,
+     f_calcSwingLeg(swingLookback, shallowRatio, rejectBarsReq),
+     lookahead = barmerge.lookahead_off
+ )
+
+int   startTime   = fibMode == "Manual Anchors" ? time[math.min(bar_index, manualSpanBars)] : (useHtfLock ? hStartTime : cStartTime)
+int   endTime     = fibMode == "Manual Anchors" ? time                                      : (useHtfLock ? hEndTime   : cEndTime)
+bool  rawBullLeg  = fibMode == "Manual Anchors" ? (manualHighPrice >= manualLowPrice)       : (useHtfLock ? hBull      : cBull)
+bool  bullLeg     = flipFibPolarity ? not rawBullLeg : rawBullLeg
+float fibLow      = fibMode == "Manual Anchors" ? math.min(manualLowPrice, manualHighPrice) : (useHtfLock ? hLow  : cLow)
+float fibHigh     = fibMode == "Manual Anchors" ? math.max(manualLowPrice, manualHighPrice) : (useHtfLock ? hHigh : cHigh)
+
+int   tfSec       = math.max(60, timeframe.in_seconds(timeframe.period))
+int   rightTime   = time + fibRightBars * tfSec * 1000
+int   labelTime   = time + (fibRightBars + fibLabelRightBars) * tfSec * 1000
+float fibSpan     = math.abs(fibHigh - fibLow)
+
+// Retracement & OTE levels
+float lvl000  = bullLeg ? fibHigh : fibLow
+float lvl0236 = bullLeg ? (fibHigh - fibSpan * 0.236) : (fibLow + fibSpan * 0.236)
+float lvl0382 = bullLeg ? (fibHigh - fibSpan * 0.382) : (fibLow + fibSpan * 0.382)
+float lvl050  = bullLeg ? (fibHigh - fibSpan * 0.50)  : (fibLow + fibSpan * 0.50)
+float lvl062  = bullLeg ? (fibHigh - fibSpan * 0.62)  : (fibLow + fibSpan * 0.62)
+float lvl0705 = bullLeg ? (fibHigh - fibSpan * 0.705) : (fibLow + fibSpan * 0.705)
+float lvl0785 = bullLeg ? (fibHigh - fibSpan * 0.785) : (fibLow + fibSpan * 0.785)
+float lvl100  = bullLeg ? fibLow  : fibHigh
+
+// ICT Expansion levels
+float ext1272 = bullLeg ? (fibHigh + fibSpan * 0.272) : (fibLow - fibSpan * 0.272)
+float ext1618 = bullLeg ? (fibHigh + fibSpan * 0.618) : (fibLow - fibSpan * 0.618)
+float ext2000 = bullLeg ? (fibHigh + fibSpan * 1.000) : (fibLow - fibSpan * 1.000)
+
+float oteTop = math.max(lvl062, lvl0785)
+float oteBot = math.min(lvl062, lvl0785)
+
+// Optional Secondary Chart-TF Fib when HTF lock is active
+bool  showSubFib   = showFibSetup and useHtfLock and showLocalOnHtf and (fibMode == "Auto Swing")
+bool  subBullLeg   = flipFibPolarity ? not cBull : cBull
+float subSpan      = math.abs(cHigh - cLow)
+float subLvl000    = subBullLeg ? cHigh : cLow
+float subLvl050    = subBullLeg ? (cHigh - subSpan * 0.50)  : (cLow + subSpan * 0.50)
+float subLvl062    = subBullLeg ? (cHigh - subSpan * 0.62)  : (cLow + subSpan * 0.62)
+float subLvl0705   = subBullLeg ? (cHigh - subSpan * 0.705) : (cLow + subSpan * 0.705)
+float subLvl0785   = subBullLeg ? (cHigh - subSpan * 0.785) : (cLow + subSpan * 0.785)
+float subLvl100    = subBullLeg ? cLow  : cHigh
+
+// ==========================================
+// 4. DRAWING (LAST BAR ONLY, XLOC.BAR_TIME)
+// ==========================================
+var box   rangeBox = na
+var box   oteBox   = na
+var line  diagLine = na
+
+var line  l000  = na, var label lb000  = na
+var line  l0236 = na, var label lb0236 = na
+var line  l0382 = na, var label lb0382 = na
+var line  l050  = na, var label lb050  = na
+var line  l062  = na, var label lb062  = na
+var line  l0705 = na, var label lb0705 = na
+var line  l0785 = na, var label lb0785 = na
+var line  l100  = na, var label lb100  = na
+
+var line  le1272 = na, var label lbe1272 = na
+var line  le1618 = na, var label lbe1618 = na
+var line  le2000 = na, var label lbe2000 = na
+
+var box   subBox    = na
+var line  sl000     = na
+var line  sl050     = na
+var line  sl062     = na
+var line  sl0705    = na
+var line  sl0785    = na
+var line  sl100     = na
+
+if barstate.islast
+    box.delete(rangeBox), box.delete(oteBox), line.delete(diagLine)
+    line.delete(l000),  label.delete(lb000)
+    line.delete(l0236), label.delete(lb0236)
+    line.delete(l0382), label.delete(lb0382)
+    line.delete(l050),  label.delete(lb050)
+    line.delete(l062),  label.delete(lb062)
+    line.delete(l0705), label.delete(lb0705)
+    line.delete(l0785), label.delete(lb0785)
+    line.delete(l100),  label.delete(lb100)
+    line.delete(le1272), label.delete(lbe1272)
+    line.delete(le1618), label.delete(lbe1618)
+    line.delete(le2000), label.delete(lbe2000)
+
+    box.delete(subBox)
+    line.delete(sl000), line.delete(sl050), line.delete(sl062), line.delete(sl0705), line.delete(sl0785), line.delete(sl100)
+
+    rangeBox := na, oteBox := na, diagLine := na
+    l000 := na, lb000 := na, l0236 := na, lb0236 := na, l0382 := na, lb0382 := na
+    l050 := na, lb050 := na, l062 := na, lb062 := na, l0705 := na, lb0705 := na
+    l0785 := na, lb0785 := na, l100 := na, lb100 := na
+    le1272 := na, lbe1272 := na, le1618 := na, lbe1618 := na, le2000 := na, lbe2000 := na
+    subBox := na, sl000 := na, sl050 := na, sl062 := na, sl0705 := na, sl0785 := na, sl100 := na
+
+    if showFibSetup and fibSpan > 0 and endTime > startTime
+        string tfTag = useHtfLock ? (" [" + anchorTf + "]") : ""
+
+        if showRangeBox
+            rangeBox := box.new(left = startTime, top = fibHigh, right = rightTime, bottom = fibLow, xloc = xloc.bar_time, bgcolor = color.new(color.black, 85), border_color = color.new(color.black, 85), border_width = 1)
+
+        if showOteFill
+            oteBox := box.new(left = startTime, top = oteTop, right = rightTime, bottom = oteBot, xloc = xloc.bar_time, bgcolor = color.new(color.red, 85), border_color = color.new(color.red, 80), border_width = 1)
+
+        if showDiagLine
+            int   xStart = bullLeg ? startTime : endTime
+            float yStart = bullLeg ? fibLow    : fibHigh
+            int   xEnd   = bullLeg ? endTime   : startTime
+            float yEnd   = bullLeg ? fibHigh   : fibLow
+            diagLine := line.new(x1 = xStart, y1 = yStart, x2 = xEnd, y2 = yEnd, xloc = xloc.bar_time, color = color.new(color.black, 0), style = line.style_dashed, width = 1)
+
+        string gTxtSize = f_resolveTextSize(globalTextSizeOpt)
+
+        l000  := line.new(startTime, lvl000,  rightTime, lvl000,  xloc = xloc.bar_time, color = color.new(color.black, 0), width = 1)
+        l062  := line.new(startTime, lvl062,  rightTime, lvl062,  xloc = xloc.bar_time, color = color.new(color.red, 0),   width = 1)
+        l0705 := line.new(startTime, lvl0705, rightTime, lvl0705, xloc = xloc.bar_time, color = color.new(color.red, 0),   width = 1)
+        l0785 := line.new(startTime, lvl0785, rightTime, lvl0785, xloc = xloc.bar_time, color = color.new(color.red, 0),   width = 1)
+        l100  := line.new(startTime, lvl100,  rightTime, lvl100,  xloc = xloc.bar_time, color = color.new(color.black, 0), width = 1)
+
+        lb000  := label.new(labelTime, lvl000,  "0" + tfTag + " ("     + str.tostring(lvl000,  format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.black, size = gTxtSize, textalign = text.align_left)
+        lb062  := label.new(labelTime, lvl062,  "0.62 ("  + str.tostring(lvl062,  format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.red,   size = gTxtSize, textalign = text.align_left)
+        lb0705 := label.new(labelTime, lvl0705, "0.705 (" + str.tostring(lvl0705, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.red,   size = gTxtSize, textalign = text.align_left)
+        lb0785 := label.new(labelTime, lvl0785, "0.785 (" + str.tostring(lvl0785, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.red,   size = gTxtSize, textalign = text.align_left)
+        lb100  := label.new(labelTime, lvl100,  "1 ("     + str.tostring(lvl100,  format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.black, size = gTxtSize, textalign = text.align_left)
+
+        if showFibMinor
+            l0236  := line.new(startTime, lvl0236, rightTime, lvl0236, xloc = xloc.bar_time, color = color.new(color.black, 0), style = line.style_dotted, width = 1)
+            l0382  := line.new(startTime, lvl0382, rightTime, lvl0382, xloc = xloc.bar_time, color = color.new(color.black, 0), style = line.style_dashed, width = 1)
+            lb0236 := label.new(labelTime, lvl0236, "0.236 (" + str.tostring(lvl0236, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.black, size = gTxtSize, textalign = text.align_left)
+            lb0382 := label.new(labelTime, lvl0382, "0.382 (" + str.tostring(lvl0382, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.black, size = gTxtSize, textalign = text.align_left)
+
+        if showEq050
+            l050  := line.new(startTime, lvl050, rightTime, lvl050, xloc = xloc.bar_time, color = color.new(color.blue, 0), style = line.style_dashed, width = 1)
+            lb050 := label.new(labelTime, lvl050, "0.5 EQ (" + str.tostring(lvl050, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.blue, size = gTxtSize, textalign = text.align_left)
+
+        if showFibExt
+            le1272 := line.new(startTime, ext1272, rightTime, ext1272, xloc = xloc.bar_time, color = color.new(color.teal, 0),   style = line.style_dotted, width = 1)
+            le1618 := line.new(startTime, ext1618, rightTime, ext1618, xloc = xloc.bar_time, color = color.new(color.teal, 0),   style = line.style_dashed, width = 1)
+            le2000 := line.new(startTime, ext2000, rightTime, ext2000, xloc = xloc.bar_time, color = color.new(color.purple, 0), style = line.style_dotted, width = 1)
+
+            lbe1272 := label.new(labelTime, ext1272, "1.272 (" + str.tostring(ext1272, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.teal,   size = gTxtSize, textalign = text.align_left)
+            lbe1618 := label.new(labelTime, ext1618, "1.618 (" + str.tostring(ext1618, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.teal,   size = gTxtSize, textalign = text.align_left)
+            lbe2000 := label.new(labelTime, ext2000, "2.0 ("   + str.tostring(ext2000, format.mintick) + ")", xloc = xloc.bar_time, style = label.style_none, textcolor = color.purple, size = gTxtSize, textalign = text.align_left)
+
+    if showSubFib and subSpan > 0 and cEndTime > cStartTime
+        subBox := box.new(left = cStartTime, top = cHigh, right = rightTime, bottom = cLow, xloc = xloc.bar_time, bgcolor = color.new(color.gray, 94), border_color = color.new(color.gray, 70), border_width = 1)
+        sl000  := line.new(cStartTime, subLvl000,  rightTime, subLvl000,  xloc = xloc.bar_time, color = color.new(color.gray, 55), style = line.style_dotted, width = 1)
+        sl050  := line.new(cStartTime, subLvl050,  rightTime, subLvl050,  xloc = xloc.bar_time, color = color.new(color.blue, 60), style = line.style_dotted, width = 1)
+        sl062  := line.new(cStartTime, subLvl062,  rightTime, subLvl062,  xloc = xloc.bar_time, color = color.new(color.red,  60), style = line.style_dotted, width = 1)
+        sl0705 := line.new(cStartTime, subLvl0705, rightTime, subLvl0705, xloc = xloc.bar_time, color = color.new(color.red,  60), style = line.style_dotted, width = 1)
+        sl0785 := line.new(cStartTime, subLvl0785, rightTime, subLvl0785, xloc = xloc.bar_time, color = color.new(color.red,  60), style = line.style_dotted, width = 1)
+        sl100  := line.new(cStartTime, subLvl100,  rightTime, subLvl100,  xloc = xloc.bar_time, color = color.new(color.gray, 55), style = line.style_dotted, width = 1)
