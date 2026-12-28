@@ -147,7 +147,7 @@ f_sync_lvl_label(label lbl, bool enabled, float price, int barIdx, color col, st
                  style = label.style_label_left,
                  color = col,
                  textcolor = color.white,
-                 size = size.small
+                 size = size.normal
              )
         else
             label.set_x(out, barIdx)
@@ -372,7 +372,7 @@ if showTargets and (longSignal or shortSignal)
          style = label.style_label_left,
          color = color.new(slColor, 15),
          textcolor = color.white,
-         size = size.small
+         size = size.normal
      )
     tpLbl  := label.new(
          endBar,
@@ -382,7 +382,7 @@ if showTargets and (longSignal or shortSignal)
          style = label.style_label_left,
          color = color.new(color.white, 0),
          textcolor = tpColor,
-         size = size.small
+         size = size.normal
      )
 
 var table stTbl = table.new(position.top_right, 2, 3, border_width = 1)
