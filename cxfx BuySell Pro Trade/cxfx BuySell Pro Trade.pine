@@ -1,0 +1,91 @@
+cxfx - Buy-Sell Pro Trade//@version=6
+//@author = yashgode9 [YASH NANDKUMAR GODE] 
+
+import yashgode9/signalLib_yashgode9/2 as signalLib
+indicator('CXFX - BUY/SELL PRO TRADE', 'CXFXMASTER', true, format.price, max_labels_count = 200, max_lines_count = 50)
+
+//---------------------   Prerequisites of script    ---------------------//
+
+DEPTH_ENGINE = input.int(30, 'DEPTH_ENGINE', minval = 1, step = 1, group = 'signalLib Config')
+DEVIATION_ENGINE = input.int(5, 'DEVIATION_ENGINE', minval = 1, step = 1, group = 'signalLib Config')
+BACKSTEP_ENGINE = input.int(5, 'BACKSTEP_ENGINE', minval = 2, step = 1, group = 'signalLib Config')
+labels = input(0, 'Labels Transparency', group = 'Labels')
+buycolor = input(color.rgb(49, 3, 255), 'Buy-Color', group = 'Colors')
+sellcolor = input(color.rgb(255, 0, 0), 'Sell-Color', group = 'Colors')
+buycolor1 = #ffffff
+sellcolor1 = #ffffff
+lines = 0
+labelsize__0 = input.int(3, 'Label size', minval = 1, maxval = 5, group = 'Labels')
+labelsize = switch labelsize__0
+    1 => size.tiny
+    2 => size.small
+    3 => size.normal
+    4 => size.large
+    5 => size.huge
+repaint = false
+extend = false
+
+// Alert timezone setting (empty string uses chart/exchange timezone, or e.g. "Africa/Johannesburg")
+alertTz = input.string('', 'Alert Timezone (blank = chart TZ)', group = 'Alerts')
+
+//---------------------   Main Logic of Script    ---------------------//
+
+[direction, zee1, zee2] = signalLib.signalLib(low, high, DEPTH_ENGINE, DEVIATION_ENGINE, BACKSTEP_ENGINE)
+string nowPoint = ''
+
+// Define variables in global scope
+var float lastPoint = na
+var float field_1 = na
+var float field_2 = na
+var float field_3 = na
+
+field_0 = zee1.price
+if bool(ta.change(direction))
+    field_1 := zee1.price
+    lastPoint := field_1[1]
+
+line zeezee = na
+label point = na
+
+if repaint
+    nowPoint := direction < 0 ? 'BUY NOW' : 'SELL NOW'
+    point := label.new(
+         zee2,
+         nowPoint,
+         xloc.bar_time,
+         yloc.price,
+         color.new(direction < 0 ? buycolor : sellcolor, labels),
+         direction > 0 ? label.style_label_down : label.style_label_up,
+         color.new(direction > 0 ? buycolor1 : sellcolor1, labels),
+         labelsize
+     )
+    if direction == direction[1]
+        line.delete(zeezee[1])
+        label.delete(point[1])
+    else
+        line.set_extend(zeezee[1], extend.none)
+else
+    if direction != direction[1]
+        field_2 := zee2.price
+        field_3 := zee2.price
+        nowPoint := direction[1] < 0 ? 'BUY NOW' : 'SELL NOW'
+        point := label.new(
+             zee2[1],
+             nowPoint,
+             xloc.bar_time,
+             yloc.price,
+             color.new(direction[1] < 0 ? buycolor : sellcolor, labels),
+             direction[1] > 0 ? label.style_label_down : label.style_label_up,
+             color.new(direction[1] > 0 ? buycolor1 : sellcolor1, labels),
+             labelsize
+         )
+
+// Alert function for direction change with Date & Time
+if bool(ta.change(direction))
+    string dtStr = str.format_time(time, 'yyyy-MM-dd HH:mm:ss', alertTz != '' ? alertTz : syminfo.timezone)
+    if direction > 0
+        alert('SELL NOW signal generated on ' + syminfo.ticker + ' @ ' + str.tostring(close, format.mintick) + ' | ' + dtStr, alert.freq_once_per_bar_close)
+    else
+        alert('BUY NOW signal generated on ' + syminfo.ticker + ' @ ' + str.tostring(close, format.mintick) + ' | ' + dtStr, alert.freq_once_per_bar_close)
+
+//==========================================================================  The End Of Drama =========================================================================//
