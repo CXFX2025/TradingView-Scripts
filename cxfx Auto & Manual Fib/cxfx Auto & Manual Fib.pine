@@ -3,7 +3,7 @@
 // © shamleytitus
 
 //@version=6
-indicator("cxfx Auto & Manual Fib", overlay = true, max_lines_count = 150, max_labels_count = 150, max_boxes_count = 80)
+indicator("cxfx AutoFib v0.2", overlay = true, max_lines_count = 150, max_labels_count = 500, max_boxes_count = 80)
 
 // ==========================================
 // 1. GLOBAL USER INPUTS
@@ -11,6 +11,7 @@ indicator("cxfx Auto & Manual Fib", overlay = true, max_lines_count = 150, max_l
 grp_tz = "Global Session Timezone (SAST / NY)"
 tzModeInput = input.string("SAST", "Active Timezone", options = ["SAST", "NY"], group = grp_tz)
 activeTz    = tzModeInput == "SAST" ? "Africa/Johannesburg" : "America/New_York"
+moonTz      = tzModeInput == "SAST" ? "UTC+2" : "America/New_York"
 
 grp_text = "Global Label Text Size"
 globalTextSizeOpt = input.string("Normal", "Text Size", options = ["Small", "Normal", "Large"], group = grp_text)
@@ -50,6 +51,17 @@ showFibExt        = input.bool(true, "Show ICT Expansion Levels (1.272 / 1.618 /
 showDiagLine      = input.bool(true, "Show Dashed Diagonal Line", group = grp_fib)
 showRangeBox      = input.bool(true, "Show Shaded Range Box", group = grp_fib)
 showOteFill       = input.bool(true, "Show OTE Zone Fill (0.62 - 0.785)", group = grp_fib)
+
+// ==========================================
+// 2B. 2026 MOON PHASES INPUTS (ANY TIMEFRAME)
+// ==========================================
+grp_moon       = "2026 SA Moon Phases (Red Dots)"
+showMoonPhases = input.bool(true, "Show 2026 Moon Phases", group = grp_moon)
+showFullNew    = input.bool(true, "Plot Full & New Moons", group = grp_moon)
+showQuarters   = input.bool(true, "Plot First & Third Quarters", group = grp_moon)
+dotColor       = input.color(color.red, "Dot Color", group = grp_moon)
+textColor      = input.color(color.white, "Date Label Color", group = grp_moon)
+labelSizeInput = input.string("tiny", "Label Size", options = ["tiny", "small", "normal"], group = grp_moon)
 
 // ==========================================
 // 3. AUTO SWING & ANCHOR LOGIC (EXACT WORKING STATE MACHINE)
@@ -227,6 +239,97 @@ float subLvl062    = subBullLeg ? (cHigh - subSpan * 0.62)  : (cLow + subSpan * 
 float subLvl0705   = subBullLeg ? (cHigh - subSpan * 0.705) : (cLow + subSpan * 0.705)
 float subLvl0785   = subBullLeg ? (cHigh - subSpan * 0.785) : (cLow + subSpan * 0.785)
 float subLvl100    = subBullLeg ? cLow  : cHigh
+
+// ==========================================
+// 3B. 2026 MOON PHASES LOGIC (ANY TIMEFRAME)
+// ==========================================
+f_moonLabelSize() =>
+    switch labelSizeInput
+        "tiny"   => size.tiny
+        "small"  => size.small
+        => size.normal
+
+f_barYmdInTz(string tz) =>
+    int y = year(time, tz)
+    int m = month(time, tz)
+    int d = dayofmonth(time, tz)
+    y * 10000 + m * 100 + d
+
+f_formatPhaseDate(int ymd) =>
+    int m = (ymd % 10000) / 100
+    int d = ymd % 100
+    string mStr = switch m
+        1  => "Jan"
+        2  => "Feb"
+        3  => "Mar"
+        4  => "Apr"
+        5  => "May"
+        6  => "Jun"
+        7  => "Jul"
+        8  => "Aug"
+        9  => "Sep"
+        10 => "Oct"
+        11 => "Nov"
+        => "Dec"
+    mStr + " " + str.tostring(d)
+
+var int[] fullNewDates = array.from(
+     20260103, 20260118,
+     20260202, 20260217,
+     20260303, 20260319,
+     20260402, 20260417,
+     20260501, 20260516, 20260531,
+     20260615, 20260630,
+     20260714, 20260729,
+     20260812, 20260828,
+     20260911, 20260926,
+     20261010, 20261026,
+     20261109, 20261124,
+     20261209, 20261224
+ )
+
+var int[] quarterDates = array.from(
+     20260110, 20260126,
+     20260209, 20260224,
+     20260311, 20260325,
+     20260410, 20260424,
+     20260509, 20260523,
+     20260608, 20260621,
+     20260707, 20260721,
+     20260806, 20260820,
+     20260904, 20260918,
+     20261003, 20261018,
+     20261101, 20261117,
+     20261201, 20261217, 20261230
+ )
+
+int  moonYmd      = f_barYmdInTz(moonTz)
+bool isNewMoonDay = moonYmd != nz(moonYmd[1])
+
+bool matchFullNew   = showFullNew  and array.includes(fullNewDates, moonYmd)
+bool matchQuarter   = showQuarters and array.includes(quarterDates, moonYmd)
+bool isMoonPhaseDay = showMoonPhases and isNewMoonDay and (matchFullNew or matchQuarter)
+
+plotshape(
+     series   = isMoonPhaseDay,
+     title    = "Moon Phase Red Dot",
+     style    = shape.circle,
+     location = location.abovebar,
+     color    = dotColor,
+     size     = size.tiny
+ )
+
+if isMoonPhaseDay
+    string dateTxt = f_formatPhaseDate(moonYmd)
+    label.new(
+         x         = bar_index,
+         y         = high,
+         text      = dateTxt,
+         style     = label.style_none,
+         textcolor = textColor,
+         size      = f_moonLabelSize(),
+         yloc      = yloc.abovebar
+     )
 
 // ==========================================
 // 4. DRAWING (LAST BAR ONLY, XLOC.BAR_TIME)
